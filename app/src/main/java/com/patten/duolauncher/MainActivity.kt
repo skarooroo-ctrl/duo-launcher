@@ -1,15 +1,21 @@
 package com.patten.duolauncher
 
+import android.app.ActivityManager
 import android.app.ActivityOptions
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
 import android.hardware.display.DisplayManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Bundle
+import android.os.StatFs
+import android.provider.Settings
 import android.view.Display
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -107,23 +113,70 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             LauncherRoot(
-                onLaunchBottomCompanion = { launchCompanionOnSecondDisplay(this) }
+                onLaunchBottomCompanion = { launchCompanionOnSecondDisplay(this) },
+                onOpenDefaultLauncherPicker = { openDefaultLauncherChooser(this) }
             )
         }
     }
 }
 
+class BottomCompanionActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        super.onCreate(savedInstanceState)
+        setContent {
+            CompanionStatusScreen(
+                onBackToMain = {
+                    val intent = Intent(this, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+                    startActivity(intent, options.toBundle())
+                }
+            )
+        }
+    }
+}
+
+private fun openDefaultLauncherChooser(context: Context) {
+    val roleIntent = Intent(Settings.ACTION_HOME_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val selectorIntent = Intent(Intent.ACTION_MAIN).apply {
+        addCategory(Intent.CATEGORY_HOME)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val launched = runCatching {
+        context.startActivity(roleIntent)
+        true
+    }.getOrDefault(false)
+    if (!launched) {
+        runCatching { context.startActivity(selectorIntent) }
+            .onFailure { Toast.makeText(context, "无法打开默认启动器设置", Toast.LENGTH_SHORT).show() }
+    }
+}
+
+private fun isCurrentDefaultLauncher(context: Context): Boolean {
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+    val resolved = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+    return resolved?.activityInfo?.packageName == context.packageName
+}
+
 private fun launchCompanionOnSecondDisplay(context: Context) {
     val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-    val displays = displayManager.displays
-    if (displays.size > 1) {
-        val targetDisplay = displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY } ?: return
-        val intent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        }
-        val options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplay.displayId)
-        context.startActivity(intent, options.toBundle())
+    val targetDisplay = displayManager.displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
+    if (targetDisplay == null) {
+        Toast.makeText(context, "未检测到副屏", Toast.LENGTH_SHORT).show()
+        return
     }
+    val intent = Intent(context, BottomCompanionActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+    }
+    val options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplay.displayId)
+    context.startActivity(intent, options.toBundle())
 }
 
 private fun loadBoundPackage(context: Context, card: ConsoleCard): String? {
@@ -266,7 +319,10 @@ fun GearIcon(
 }
 
 @Composable
-fun LauncherRoot(onLaunchBottomCompanion: () -> Unit) {
+fun LauncherRoot(
+    onLaunchBottomCompanion: () -> Unit,
+    onOpenDefaultLauncherPicker: () -> Unit
+) {
     val context = LocalContext.current
     var showSettings by remember { mutableStateOf(false) }
     var showAllApps by remember { mutableStateOf(false) }
@@ -334,6 +390,7 @@ fun LauncherRoot(onLaunchBottomCompanion: () -> Unit) {
             bindingsVersion = bindingsVersion,
             artworkVersion = artworkVersion,
             onBack = { showSettings = false },
+            onSetDefaultLauncher = onOpenDefaultLauncherPicker,
             onPickForCard = { card -> pickingCard = card },
             onChangeArtwork = { card ->
                 pendingArtworkCard = card
@@ -529,12 +586,14 @@ fun ShortcutSettingsScreen(
     bindingsVersion: Int,
     artworkVersion: Int,
     onBack: () -> Unit,
+    onSetDefaultLauncher: () -> Unit,
     onPickForCard: (ConsoleCard) -> Unit,
     onChangeArtwork: (ConsoleCard) -> Unit,
     onResetArtwork: (ConsoleCard) -> Unit
 ) {
     val context = LocalContext.current
     val slots = remember { CONSOLE_CARDS }
+    val isDefaultHome = remember { isCurrentDefaultLauncher(context) }
 
     Column(
         modifier = Modifier
@@ -565,7 +624,38 @@ fun ShortcutSettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.09f))
+                .border(1.dp, Color(0xFF6CE5E8).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                .clickable { onSetDefaultLauncher() }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("默认启动器", color = Color(0xFF6CE5E8), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (isDefaultHome) "当前已是系统默认桌面" else "点按打开系统默认桌面设置",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color(0xFF6CE5E8).copy(alpha = 0.24f))
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Text("设为默认", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(slots, key = { it.id }) { card ->
@@ -649,6 +739,158 @@ fun ShortcutSettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun CompanionStatusScreen(onBackToMain: () -> Unit) {
+    val context = LocalContext.current
+
+    val initialBattery = remember {
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        pct to charging
+    }
+    var batteryPct by remember { mutableIntStateOf(initialBattery.first) }
+    var isCharging by remember { mutableStateOf(initialBattery.second) }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                intent ?: return
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                if (level >= 0 && scale > 0) batteryPct = (level * 100) / scale
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            }
+        }
+        context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    val memInfo = remember {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        val availGb = info.availMem / (1024f * 1024f * 1024f)
+        val totalGb = info.totalMem / (1024f * 1024f * 1024f)
+        String.format("%.1f / %.1f GB", availGb, totalGb)
+    }
+
+    val storageText = remember {
+        val stat = StatFs(context.filesDir.absolutePath)
+        val availGb = stat.availableBytes / (1024f * 1024f * 1024f)
+        val totalGb = stat.totalBytes / (1024f * 1024f * 1024f)
+        String.format("%.1f / %.0f GB", availGb, totalGb)
+    }
+
+    val displayCount = remember {
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        dm.displays.size
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF121620), Color(0xFF090B10))))
+            .statusBarsPadding()
+            .padding(22.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "DEVICE STATUS",
+                color = Color.White.copy(alpha = 0.9f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.5.sp
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable { onBackToMain() }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text("主屏", color = Color.White, fontSize = 13.sp)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                StatusTile(
+                    title = "电量",
+                    value = if (batteryPct >= 0) "$batteryPct%" else "--",
+                    sub = if (isCharging) "充电中" else "放电中",
+                    accent = Color(0xFF8BE28B),
+                    modifier = Modifier.weight(1f)
+                )
+                StatusTile(
+                    title = "双屏输出",
+                    value = "$displayCount 屏",
+                    sub = if (displayCount > 1) "副屏已连接" else "单屏模式",
+                    accent = Color(0xFF6CE5E8),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                StatusTile(
+                    title = "内存",
+                    value = memInfo,
+                    sub = "可用 / 总量",
+                    accent = Color(0xFFFFD166),
+                    modifier = Modifier.weight(1f)
+                )
+                StatusTile(
+                    title = "存储",
+                    value = storageText,
+                    sub = "剩余 / 总量",
+                    accent = Color(0xFFB39DDB),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Text(
+            text = "DUO COMPANION",
+            color = Color.White.copy(alpha = 0.35f),
+            fontSize = 11.sp,
+            letterSpacing = 2.sp
+        )
+    }
+}
+
+@Composable
+private fun StatusTile(
+    title: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+    ) {
+        Text(title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(value, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(sub, color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
     }
 }
 
