@@ -74,7 +74,8 @@ data class ConsoleCard(
     val bgTop: Color,
     val bgBottom: Color,
     val drawableRes: Int? = null,
-    val defaultPackage: String? = null
+    val defaultPackage: String? = null,
+    val opensAllApps: Boolean = false
 )
 
 data class InstalledAppItem(
@@ -88,7 +89,7 @@ private val CONSOLE_CARDS = listOf(
     ConsoleCard("3ds", "3DS", Color(0xFFFF6B6B), Color(0xFF3E161B), Color(0xFF140709), R.drawable.card_3ds, "io.github.rfandango.azahar"),
     ConsoleCard("switch", "Switch", Color(0xFF6CE5E8), Color(0xFF11383C), Color(0xFF071517), R.drawable.card_switch, null),
     ConsoleCard("psp", "PSP", Color(0xFFFFD166), Color(0xFF3F3010), Color(0xFF151005), R.drawable.card_psp, "org.ppsspp.ppsspp"),
-    ConsoleCard("app", "Android", Color(0xFFB39DDB), Color(0xFF271C42), Color(0xFF0E0A19), null, null)
+    ConsoleCard("app", "Android", Color(0xFFB39DDB), Color(0xFF271C42), Color(0xFF0E0A19), null, null, opensAllApps = true)
 )
 
 class MainActivity : ComponentActivity() {
@@ -195,8 +196,12 @@ private fun launchCardAction(
     context: Context,
     card: ConsoleCard,
     onOpenSettings: () -> Unit,
-    onStatus: (String) -> Unit
+    onOpenAllApps: () -> Unit
 ) {
+    if (card.opensAllApps) {
+        onOpenAllApps()
+        return
+    }
     val pkg = loadBoundPackage(context, card)
     if (pkg.isNullOrBlank()) {
         onOpenSettings()
@@ -206,12 +211,9 @@ private fun launchCardAction(
     if (intent != null) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
-        onStatus("已启动 ${card.title}")
         return
     }
-    val msg = "未找到已绑定应用，请点右上角图标重选"
-    onStatus(msg)
-    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, "未找到已绑定应用，请点右上角图标重选", Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -257,6 +259,7 @@ fun GearIcon(
 fun LauncherRoot(onLaunchBottomCompanion: () -> Unit) {
     val context = LocalContext.current
     var showSettings by remember { mutableStateOf(false) }
+    var showAllApps by remember { mutableStateOf(false) }
     var pickingCard by remember { mutableStateOf<ConsoleCard?>(null) }
     var bindingsVersion by remember { mutableIntStateOf(0) }
     var artworkVersion by remember { mutableIntStateOf(0) }
@@ -292,7 +295,20 @@ fun LauncherRoot(onLaunchBottomCompanion: () -> Unit) {
         }
     }
 
-    if (pickingCard != null) {
+    if (showAllApps) {
+        AllAppsDrawerScreen(
+            onBack = { showAllApps = false },
+            onLaunchApp = { pkg ->
+                val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                } else {
+                    Toast.makeText(context, "无法启动该应用", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    } else if (pickingCard != null) {
         AppPickerScreen(
             card = pickingCard!!,
             onBack = { pickingCard = null },
@@ -325,9 +341,9 @@ fun LauncherRoot(onLaunchBottomCompanion: () -> Unit) {
         )
     } else {
         TopLauncherScreen(
-            bindingsVersion = bindingsVersion,
             artworkVersion = artworkVersion,
             onOpenSettings = { showSettings = true },
+            onOpenAllApps = { showAllApps = true },
             onLaunchBottomCompanion = onLaunchBottomCompanion
         )
     }
@@ -335,16 +351,14 @@ fun LauncherRoot(onLaunchBottomCompanion: () -> Unit) {
 
 @Composable
 fun TopLauncherScreen(
-    bindingsVersion: Int,
     artworkVersion: Int,
     onOpenSettings: () -> Unit,
+    onOpenAllApps: () -> Unit,
     onLaunchBottomCompanion: () -> Unit
 ) {
     val context = LocalContext.current
     var selectedIndex by remember { mutableIntStateOf(2) }
-    var statusText by remember { mutableStateOf("") }
     val current = CONSOLE_CARDS[selectedIndex]
-    val currentPkg = remember(selectedIndex, bindingsVersion) { loadBoundPackage(context, current) }
 
     val bgTopColor by animateColorAsState(
         targetValue = current.bgTop,
@@ -372,17 +386,14 @@ fun TopLauncherScreen(
                     when (event.key) {
                         Key.DirectionLeft -> {
                             selectedIndex = (selectedIndex - 1 + CONSOLE_CARDS.size) % CONSOLE_CARDS.size
-                            statusText = ""
                             true
                         }
                         Key.DirectionRight -> {
                             selectedIndex = (selectedIndex + 1) % CONSOLE_CARDS.size
-                            statusText = ""
                             true
                         }
                         Key.DirectionDown -> {
                             onLaunchBottomCompanion()
-                            statusText = "副屏已唤起"
                             true
                         }
                         Key.DirectionCenter, Key.Enter, Key.ButtonA -> {
@@ -390,7 +401,7 @@ fun TopLauncherScreen(
                                 context = context,
                                 card = CONSOLE_CARDS[selectedIndex],
                                 onOpenSettings = onOpenSettings,
-                                onStatus = { statusText = it }
+                                onOpenAllApps = onOpenAllApps
                             )
                             true
                         }
@@ -401,7 +412,6 @@ fun TopLauncherScreen(
                 }
             }
     ) {
-        // 选中卡片同色系柔和光晕
         Box(
             modifier = Modifier
                 .size(420.dp)
@@ -413,7 +423,6 @@ fun TopLauncherScreen(
                 )
         )
 
-        // 右上角仅保留设置图标
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -427,7 +436,6 @@ fun TopLauncherScreen(
             GearIcon(tint = Color.White.copy(alpha = 0.92f))
         }
 
-        // 5 张纯视觉重叠卡片（无文字）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -470,10 +478,14 @@ fun TopLauncherScreen(
                         )
                         .clickable {
                             if (isSelected) {
-                                launchCardAction(context, card, onOpenSettings) { statusText = it }
+                                launchCardAction(
+                                    context = context,
+                                    card = card,
+                                    onOpenSettings = onOpenSettings,
+                                    onOpenAllApps = onOpenAllApps
+                                )
                             } else {
                                 selectedIndex = index
-                                statusText = ""
                             }
                         }
                 ) {
@@ -498,32 +510,6 @@ fun TopLauncherScreen(
                 }
             }
         }
-
-        // 底部极简指示胶囊
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color.Black.copy(alpha = 0.35f))
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(current.accent)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = if (statusText.isNotEmpty()) statusText else (currentPkg ?: "未绑定"),
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 
@@ -537,7 +523,7 @@ fun ShortcutSettingsScreen(
     onResetArtwork: (ConsoleCard) -> Unit
 ) {
     val context = LocalContext.current
-    val slots = remember { CONSOLE_CARDS.take(4) }
+    val slots = remember { CONSOLE_CARDS }
 
     Column(
         modifier = Modifier
@@ -575,13 +561,17 @@ fun ShortcutSettingsScreen(
                 val hasCustomArt = remember(card.id, artworkVersion) {
                     customCardFile(context, card.id).exists()
                 }
-                val label = bound?.let { pkg ->
-                    runCatching {
-                        val pm = context.packageManager
-                        val info = pm.getApplicationInfo(pkg, 0)
-                        "${pm.getApplicationLabel(info)} ($pkg)"
-                    }.getOrDefault(pkg)
-                } ?: "未绑定 App"
+                val label = if (card.opensAllApps) {
+                    "固定功能：全部 App 抽屉"
+                } else {
+                    bound?.let { pkg ->
+                        runCatching {
+                            val pm = context.packageManager
+                            val info = pm.getApplicationInfo(pkg, 0)
+                            "${pm.getApplicationLabel(info)} ($pkg)"
+                        }.getOrDefault(pkg)
+                    } ?: "未绑定 App"
+                }
 
                 Row(
                     modifier = Modifier
@@ -596,7 +586,10 @@ fun ShortcutSettingsScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { onPickForCard(card) }
+                            .then(
+                                if (!card.opensAllApps) Modifier.clickable { onPickForCard(card) }
+                                else Modifier
+                            )
                     ) {
                         Text(card.title, color = card.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(2.dp))
@@ -609,14 +602,16 @@ fun ShortcutSettingsScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .clickable { onPickForCard(card) }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                        ) {
-                            Text("选 App", color = Color.White, fontSize = 12.sp)
+                        if (!card.opensAllApps) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable { onPickForCard(card) }
+                                    .padding(horizontal = 11.dp, vertical = 7.dp)
+                            ) {
+                                Text("选 App", color = Color.White, fontSize = 12.sp)
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -638,6 +633,67 @@ fun ShortcutSettingsScreen(
                                 Text("还原", color = Color.White, fontSize = 12.sp)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AllAppsDrawerScreen(
+    onBack: () -> Unit,
+    onLaunchApp: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val apps = remember { queryLaunchableApps(context) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0D0F14))
+            .padding(24.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("全部 App", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable { onBack() }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text("返回主页", color = Color.White, fontSize = 14.sp)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(apps, key = { it.packageName }) { item ->
+                val bitmap = remember(item.packageName) {
+                    item.icon?.toBitmap(width = 72, height = 72)?.asImageBitmap()
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .clickable { onLaunchApp(item.packageName) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (bitmap != null) {
+                        Image(bitmap = bitmap, contentDescription = item.label, modifier = Modifier.size(34.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                    }
+                    Column {
+                        Text(item.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(item.packageName, color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
                     }
                 }
             }
