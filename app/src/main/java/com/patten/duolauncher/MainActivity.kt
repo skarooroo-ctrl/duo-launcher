@@ -17,9 +17,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +31,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -35,10 +39,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -52,14 +61,15 @@ import androidx.core.graphics.drawable.toBitmap
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 private const val PREFS_NAME = "duo_launcher_bindings"
 
 data class ConsoleCard(
     val id: String,
     val title: String,
-    val subtitle: String,
     val accent: Color,
     val bgTop: Color,
     val bgBottom: Color,
@@ -74,11 +84,11 @@ data class InstalledAppItem(
 )
 
 private val CONSOLE_CARDS = listOf(
-    ConsoleCard("gba", "GBA", "The Minish Cap", Color(0xFF8BE28B), Color(0xFF234D2C), Color(0xFF102415), R.drawable.card_gba, "com.retroarch.aarch64"),
-    ConsoleCard("3ds", "3DS", "Mario Sports", Color(0xFFFF6B6B), Color(0xFF5A1E24), Color(0xFF240B0E), R.drawable.card_3ds, "io.github.rfandango.azahar"),
-    ConsoleCard("switch", "Switch", "Animal Crossing", Color(0xFF6CE5E8), Color(0xFF164A4E), Color(0xFF0B2224), R.drawable.card_switch, null),
-    ConsoleCard("psp", "PSP", "LocoRoco", Color(0xFFFFD166), Color(0xFF594414), Color(0xFF261C08), R.drawable.card_psp, "org.ppsspp.ppsspp"),
-    ConsoleCard("app", "Android", "Apps & Tools", Color(0xFFB39DDB), Color(0xFF332554), Color(0xFF161024), null, null)
+    ConsoleCard("gba", "GBA", Color(0xFF8BE28B), Color(0xFF1A3A22), Color(0xFF0A160D), R.drawable.card_gba, "com.retroarch.aarch64"),
+    ConsoleCard("3ds", "3DS", Color(0xFFFF6B6B), Color(0xFF3E161B), Color(0xFF140709), R.drawable.card_3ds, "io.github.rfandango.azahar"),
+    ConsoleCard("switch", "Switch", Color(0xFF6CE5E8), Color(0xFF11383C), Color(0xFF071517), R.drawable.card_switch, null),
+    ConsoleCard("psp", "PSP", Color(0xFFFFD166), Color(0xFF3F3010), Color(0xFF151005), R.drawable.card_psp, "org.ppsspp.ppsspp"),
+    ConsoleCard("app", "Android", Color(0xFFB39DDB), Color(0xFF271C42), Color(0xFF0E0A19), null, null)
 )
 
 class MainActivity : ComponentActivity() {
@@ -199,9 +209,48 @@ private fun launchCardAction(
         onStatus("已启动 ${card.title}")
         return
     }
-    val msg = "未找到已绑定应用，请到右上角设置重选"
+    val msg = "未找到已绑定应用，请点右上角图标重选"
     onStatus(msg)
     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+fun GearIcon(
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White
+) {
+    Canvas(modifier = modifier.size(20.dp)) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val outerR = size.minDimension * 0.44f
+        val innerR = size.minDimension * 0.29f
+        val teeth = 8
+        val path = Path()
+
+        for (i in 0 until teeth * 4) {
+            val angle = Math.toRadians((i * 360.0) / (teeth * 4))
+            val r = when (i % 4) {
+                0, 1 -> outerR
+                else -> innerR
+            }
+            val x = cx + (r * cos(angle)).toFloat()
+            val y = cy + (r * sin(angle)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(width = 1.8.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+        drawCircle(
+            color = tint,
+            radius = size.minDimension * 0.14f,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.8.dp.toPx())
+        )
+    }
 }
 
 @Composable
@@ -293,31 +342,47 @@ fun TopLauncherScreen(
 ) {
     val context = LocalContext.current
     var selectedIndex by remember { mutableIntStateOf(2) }
-    var statusText by remember { mutableStateOf("←/→ 切换 · A 启动 · ↓ 副屏") }
+    var statusText by remember { mutableStateOf("") }
     val current = CONSOLE_CARDS[selectedIndex]
     val currentPkg = remember(selectedIndex, bindingsVersion) { loadBoundPackage(context, current) }
+
+    val bgTopColor by animateColorAsState(
+        targetValue = current.bgTop,
+        animationSpec = tween(durationMillis = 360),
+        label = "bgTopColor"
+    )
+    val bgBottomColor by animateColorAsState(
+        targetValue = current.bgBottom,
+        animationSpec = tween(durationMillis = 360),
+        label = "bgBottomColor"
+    )
+    val glowColor by animateColorAsState(
+        targetValue = current.accent.copy(alpha = 0.22f),
+        animationSpec = tween(durationMillis = 360),
+        label = "glowColor"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0D0F14))
+            .background(Brush.verticalGradient(listOf(bgTopColor, bgBottomColor)))
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
                     when (event.key) {
                         Key.DirectionLeft -> {
                             selectedIndex = (selectedIndex - 1 + CONSOLE_CARDS.size) % CONSOLE_CARDS.size
-                            statusText = "已选中 ${CONSOLE_CARDS[selectedIndex].title}"
+                            statusText = ""
                             true
                         }
                         Key.DirectionRight -> {
                             selectedIndex = (selectedIndex + 1) % CONSOLE_CARDS.size
-                            statusText = "已选中 ${CONSOLE_CARDS[selectedIndex].title}"
+                            statusText = ""
                             true
                         }
                         Key.DirectionDown -> {
                             onLaunchBottomCompanion()
-                            statusText = "已尝试唤起副屏"
+                            statusText = "副屏已唤起"
                             true
                         }
                         Key.DirectionCenter, Key.Enter, Key.ButtonA -> {
@@ -336,44 +401,33 @@ fun TopLauncherScreen(
                 }
             }
     ) {
-        Row(
+        // 选中卡片同色系柔和光晕
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "DUO LAUNCHER",
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 2.sp
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = statusText,
-                    color = Color.White.copy(alpha = 0.6f),
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.width(14.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .clickable { onOpenSettings() }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = "设置",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                .size(420.dp)
+                .align(Alignment.Center)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(glowColor, Color.Transparent)
                     )
-                }
-            }
+                )
+        )
+
+        // 右上角仅保留设置图标
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 18.dp, end = 22.dp)
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+                .clickable { onOpenSettings() },
+            contentAlignment = Alignment.Center
+        ) {
+            GearIcon(tint = Color.White.copy(alpha = 0.92f))
         }
 
+        // 5 张纯视觉重叠卡片（无文字）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -419,7 +473,7 @@ fun TopLauncherScreen(
                                 launchCardAction(context, card, onOpenSettings) { statusText = it }
                             } else {
                                 selectedIndex = index
-                                statusText = "已选中 ${card.title}"
+                                statusText = ""
                             }
                         }
                 ) {
@@ -427,7 +481,7 @@ fun TopLauncherScreen(
                         customBitmap != null -> {
                             Image(
                                 bitmap = customBitmap,
-                                contentDescription = card.title,
+                                contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -435,53 +489,9 @@ fun TopLauncherScreen(
                         card.drawableRes != null -> {
                             Image(
                                 painter = painterResource(card.drawableRes),
-                                contentDescription = card.title,
+                                contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-
-                    if (customBitmap != null || card.drawableRes != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Black.copy(alpha = 0.25f),
-                                            Color.Black.copy(alpha = 0.10f),
-                                            Color.Black.copy(alpha = 0.82f)
-                                        )
-                                    )
-                                )
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = card.title,
-                            color = card.accent,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Column {
-                            Text(
-                                text = card.subtitle,
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = if (isSelected) "● 按 A 启动" else "点击切换",
-                                color = Color.White.copy(alpha = if (isSelected) 0.85f else 0.4f),
-                                fontSize = 11.sp
                             )
                         }
                     }
@@ -489,26 +499,27 @@ fun TopLauncherScreen(
             }
         }
 
+        // 底部极简指示胶囊
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 26.dp)
+                .padding(bottom = 24.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.08f))
-                .padding(horizontal = 22.dp, vertical = 10.dp),
+                .background(Color.Black.copy(alpha = 0.35f))
+                .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(8.dp)
-                    .clip(RoundedCornerShape(50))
+                    .clip(CircleShape)
                     .background(current.accent)
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "${current.title} · ${currentPkg ?: "未绑定（点右上角设置）"}",
-                color = Color.White,
-                fontSize = 13.sp,
+                text = if (statusText.isNotEmpty()) statusText else (currentPkg ?: "未绑定"),
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
