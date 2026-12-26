@@ -6,6 +6,7 @@ import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.view.Display
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateDpAsState
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,15 +44,16 @@ data class ConsoleCard(
     val accent: Color,
     val bgTop: Color,
     val bgBottom: Color,
-    val drawableRes: Int? = null
+    val drawableRes: Int? = null,
+    val targetPackage: String? = null
 )
 
 private val CONSOLE_CARDS = listOf(
-    ConsoleCard("gba", "GBA", "The Minish Cap", Color(0xFF8BE28B), Color(0xFF234D2C), Color(0xFF102415), R.drawable.card_gba),
-    ConsoleCard("3ds", "3DS", "Mario Sports", Color(0xFFFF6B6B), Color(0xFF5A1E24), Color(0xFF240B0E), R.drawable.card_3ds),
-    ConsoleCard("switch", "Switch", "Animal Crossing", Color(0xFF6CE5E8), Color(0xFF164A4E), Color(0xFF0B2224), R.drawable.card_switch),
-    ConsoleCard("psp", "PSP", "LocoRoco", Color(0xFFFFD166), Color(0xFF594414), Color(0xFF261C08), R.drawable.card_psp),
-    ConsoleCard("app", "Android", "Apps & Tools", Color(0xFFB39DDB), Color(0xFF332554), Color(0xFF161024), null)
+    ConsoleCard("gba", "GBA", "The Minish Cap", Color(0xFF8BE28B), Color(0xFF234D2C), Color(0xFF102415), R.drawable.card_gba, "com.retroarch"),
+    ConsoleCard("3ds", "3DS", "Mario Sports", Color(0xFFFF6B6B), Color(0xFF5A1E24), Color(0xFF240B0E), R.drawable.card_3ds, "org.azahar.emu"),
+    ConsoleCard("switch", "Switch", "Animal Crossing", Color(0xFF6CE5E8), Color(0xFF164A4E), Color(0xFF0B2224), R.drawable.card_switch, "dev.peanuts.native"),
+    ConsoleCard("psp", "PSP", "LocoRoco", Color(0xFFFFD166), Color(0xFF594414), Color(0xFF261C08), R.drawable.card_psp, "org.ppsspp.ppsspp"),
+    ConsoleCard("app", "Android", "Apps & Tools", Color(0xFFB39DDB), Color(0xFF332554), Color(0xFF161024), null, null)
 )
 
 class MainActivity : ComponentActivity() {
@@ -77,9 +80,27 @@ private fun launchCompanionOnSecondDisplay(context: Context) {
     }
 }
 
+private fun launchCardAction(context: Context, card: ConsoleCard, onStatus: (String) -> Unit) {
+    val pkg = card.targetPackage
+    if (pkg != null) {
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            onStatus("已启动 ${card.title}")
+            return
+        }
+    }
+    val msg = "A 键已响应：${card.title}（未安装对应包名）"
+    onStatus(msg)
+    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+}
+
 @Composable
 fun TopLauncherScreen(onLaunchBottomCompanion: () -> Unit) {
+    val context = LocalContext.current
     var selectedIndex by remember { mutableIntStateOf(2) }
+    var statusText by remember { mutableStateOf("← / → 切换  ·  A 确认  ·  ↓ 副屏") }
     val current = CONSOLE_CARDS[selectedIndex]
 
     Box(
@@ -92,14 +113,21 @@ fun TopLauncherScreen(onLaunchBottomCompanion: () -> Unit) {
                     when (event.key) {
                         Key.DirectionLeft -> {
                             selectedIndex = (selectedIndex - 1 + CONSOLE_CARDS.size) % CONSOLE_CARDS.size
+                            statusText = "已选中 ${CONSOLE_CARDS[selectedIndex].title}"
                             true
                         }
                         Key.DirectionRight -> {
                             selectedIndex = (selectedIndex + 1) % CONSOLE_CARDS.size
+                            statusText = "已选中 ${CONSOLE_CARDS[selectedIndex].title}"
                             true
                         }
                         Key.DirectionDown -> {
                             onLaunchBottomCompanion()
+                            statusText = "已尝试唤起副屏"
+                            true
+                        }
+                        Key.DirectionCenter, Key.Enter, Key.ButtonA -> {
+                            launchCardAction(context, CONSOLE_CARDS[selectedIndex]) { statusText = it }
                             true
                         }
                         else -> false
@@ -124,8 +152,8 @@ fun TopLauncherScreen(onLaunchBottomCompanion: () -> Unit) {
                 letterSpacing = 2.sp
             )
             Text(
-                text = "← / → 切换  ·  点击卡片选中",
-                color = Color.White.copy(alpha = 0.45f),
+                text = statusText,
+                color = Color.White.copy(alpha = 0.6f),
                 fontSize = 12.sp
             )
         }
@@ -167,7 +195,14 @@ fun TopLauncherScreen(onLaunchBottomCompanion: () -> Unit) {
                             color = if (isSelected) card.accent else Color.White.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(22.dp)
                         )
-                        .clickable { selectedIndex = index }
+                        .clickable {
+                            if (isSelected) {
+                                launchCardAction(context, card) { statusText = it }
+                            } else {
+                                selectedIndex = index
+                                statusText = "已选中 ${card.title}"
+                            }
+                        }
                 ) {
                     if (card.drawableRes != null) {
                         Image(
@@ -212,8 +247,8 @@ fun TopLauncherScreen(onLaunchBottomCompanion: () -> Unit) {
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = if (isSelected) "● 已选中" else "点击切换",
-                                color = Color.White.copy(alpha = if (isSelected) 0.8f else 0.4f),
+                                text = if (isSelected) "● 按 A 启动" else "点击切换",
+                                color = Color.White.copy(alpha = if (isSelected) 0.85f else 0.4f),
                                 fontSize = 11.sp
                             )
                         }
