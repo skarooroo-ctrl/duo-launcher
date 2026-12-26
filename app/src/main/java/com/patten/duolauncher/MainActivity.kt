@@ -13,8 +13,10 @@ import android.os.Bundle
 import android.view.Display
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -31,6 +33,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -53,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,6 +100,10 @@ private val CONSOLE_CARDS = listOf(
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         setContent {
             LauncherRoot(
@@ -426,7 +436,8 @@ fun TopLauncherScreen(
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 18.dp, end = 22.dp)
+                .statusBarsPadding()
+                .padding(top = 12.dp, end = 22.dp)
                 .size(40.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.14f))
@@ -529,6 +540,7 @@ fun ShortcutSettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0D0F14))
+            .statusBarsPadding()
             .padding(24.dp)
     ) {
         Row(
@@ -652,6 +664,7 @@ fun AllAppsDrawerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0D0F14))
+            .statusBarsPadding()
             .padding(24.dp)
     ) {
         Row(
@@ -671,30 +684,51 @@ fun AllAppsDrawerScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 96.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
             items(apps, key = { it.packageName }) { item ->
                 val bitmap = remember(item.packageName) {
-                    item.icon?.toBitmap(width = 72, height = 72)?.asImageBitmap()
+                    item.icon?.toBitmap(width = 96, height = 96)?.asImageBitmap()
                 }
-                Row(
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color.White.copy(alpha = 0.06f))
                         .clickable { onLaunchApp(item.packageName) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (bitmap != null) {
-                        Image(bitmap = bitmap, contentDescription = item.label, modifier = Modifier.size(34.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = item.label,
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                        )
                     }
-                    Column {
-                        Text(item.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(item.packageName, color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp)
-                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = item.label,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }
@@ -714,6 +748,7 @@ fun AppPickerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0D0F14))
+            .statusBarsPadding()
             .padding(24.dp)
     ) {
         Row(
