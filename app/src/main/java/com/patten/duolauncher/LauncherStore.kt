@@ -14,6 +14,77 @@ import java.util.UUID
 private const val LEGACY_PREFS_NAME = "duo_launcher_bindings"
 private const val STORE_PREFS_NAME = "duo_launcher_store"
 private const val KEY_CARDS_JSON = "cards_json_v1"
+private const val KEY_COMPANION_CARD_JSON = "companion_card_json_v1"
+private const val KEY_WEATHER_LOCATION_JSON = "weather_location_json_v1"
+private const val KEY_WEATHER_SNAPSHOT_JSON = "weather_snapshot_json_v1"
+
+internal const val COMPANION_CARD_ARTWORK_ID = "companion_quick"
+
+data class CompanionQuickCard(
+    val title: String = "",
+    val packageName: String? = null
+)
+
+/**
+ * In-process bridge so physical gamepad / D-pad keys always drive the main (top) screen,
+ * even when Android's window focus temporarily sits on the bottom touchscreen activity.
+ */
+object LauncherControlBridge {
+    @Volatile
+    var isBottomTextInputFocused: Boolean = false
+
+    private var moveSelectionHandler: ((Int) -> Unit)? = null
+    private var activateSelectedHandler: (() -> Unit)? = null
+    private var closeAllAppsHandler: (() -> Boolean)? = null
+    private var openBottomCompanionHandler: (() -> Unit)? = null
+    private var isAllAppsOpenProvider: (() -> Boolean)? = null
+
+    fun registerMainScreen(
+        onMoveSelection: (Int) -> Unit,
+        onActivateSelected: () -> Unit,
+        onCloseAllApps: () -> Boolean,
+        onOpenBottomCompanion: () -> Unit,
+        isAllAppsOpen: () -> Boolean
+    ) {
+        moveSelectionHandler = onMoveSelection
+        activateSelectedHandler = onActivateSelected
+        closeAllAppsHandler = onCloseAllApps
+        openBottomCompanionHandler = onOpenBottomCompanion
+        isAllAppsOpenProvider = isAllAppsOpen
+    }
+
+    fun unregisterMainScreen() {
+        moveSelectionHandler = null
+        activateSelectedHandler = null
+        closeAllAppsHandler = null
+        openBottomCompanionHandler = null
+        isAllAppsOpenProvider = null
+    }
+
+    fun isAllAppsOpen(): Boolean = isAllAppsOpenProvider?.invoke() ?: false
+
+    fun moveSelection(delta: Int): Boolean {
+        val handler = moveSelectionHandler ?: return false
+        handler(delta)
+        return true
+    }
+
+    fun activateSelected(): Boolean {
+        val handler = activateSelectedHandler ?: return false
+        handler()
+        return true
+    }
+
+    fun closeAllAppsIfOpen(): Boolean {
+        return closeAllAppsHandler?.invoke() ?: false
+    }
+
+    fun openBottomCompanion(): Boolean {
+        val handler = openBottomCompanionHandler ?: return false
+        handler()
+        return true
+    }
+}
 
 /**
  * Shared in-process state store so edits made on the bottom companion screen
@@ -23,6 +94,15 @@ object LauncherStore {
     private var initialized = false
 
     var cards by mutableStateOf<List<LauncherCard>>(emptyList())
+        private set
+
+    var companionCard by mutableStateOf(CompanionQuickCard())
+        private set
+
+    var weatherLocation by mutableStateOf<WeatherLocation?>(null)
+        private set
+
+    var weatherSnapshot by mutableStateOf<WeatherSnapshot?>(null)
         private set
 
     var artworkVersion by mutableIntStateOf(0)
@@ -57,15 +137,26 @@ object LauncherStore {
         if (initialized) return
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_CARDS_JSON, null)
-        val loaded = if (raw != null) {
-            parseCardsJson(raw)
+
+        val rawCards = prefs.getString(KEY_CARDS_JSON, null)
+        cards = if (rawCards != null) {
+            parseCardsJson(rawCards)
         } else {
             val defaults = buildInitialDefaultCards(appCtx)
-            persist(appCtx, defaults)
+            persistCards(appCtx, defaults)
             defaults
         }
-        cards = loaded
+
+        companionCard = prefs.getString(KEY_COMPANION_CARD_JSON, null)
+            ?.let(::parseCompanionCardJson)
+            ?: CompanionQuickCard()
+
+        weatherLocation = prefs.getString(KEY_WEATHER_LOCATION_JSON, null)
+            ?.let(::parseWeatherLocationJson)
+
+        weatherSnapshot = prefs.getString(KEY_WEATHER_SNAPSHOT_JSON, null)
+            ?.let(::parseWeatherSnapshotJson)
+
         initialized = true
     }
 
@@ -100,7 +191,7 @@ object LauncherStore {
         )
         val updated = cards + card
         cards = updated
-        persist(appCtx, updated)
+        persistCards(appCtx, updated)
         return card
     }
 
@@ -142,7 +233,7 @@ object LauncherStore {
             }
         }
         cards = updated
-        persist(appCtx, updated)
+        persistCards(appCtx, updated)
     }
 
     fun deleteCard(context: Context, cardId: String) {
@@ -153,7 +244,7 @@ object LauncherStore {
         val updated = cards.filterNot { it.id == cardId }
         cards = updated
         artworkVersion++
-        persist(appCtx, updated)
+        persistCards(appCtx, updated)
     }
 
     fun moveCard(context: Context, cardId: String, delta: Int) {
@@ -167,7 +258,74 @@ object LauncherStore {
         val item = mutable.removeAt(index)
         mutable.add(targetIndex, item)
         cards = mutable
-        persist(appCtx, mutable)
+        persistCards(appCtx, mutable)
+    }
+
+    fun updateCompanionCard(
+        context: Context,
+        title: String,
+        packageName: String?,
+        newImageUri: Uri? = null,
+        clearCustomImage: Boolean = false
+    ) {
+        val appCtx = context.applicationContext
+        ensureInitialized(appCtx)
+        if (clearCustomImage) {
+            clearCustomCardImage(appCtx, COMPANION_CARD_ARTWORK_ID)
+            invalidateBitmapCache(COMPANION_CARD_ARTWORK_ID)
+            artworkVersion++
+        }
+        if (newImageUri != null) {
+            if (saveCustomCardImage(appCtx, COMPANION_CARD_ARTWORK_ID, newImageUri)) {
+                invalidateBitmapCache(COMPANION_CARD_ARTWORK_ID)
+                artworkVersion++
+            }
+        }
+        val updated = CompanionQuickCard(
+            title = title.trim(),
+            packageName = packageName?.takeIf { it.isNotBlank() }
+        )
+        companionCard = updated
+        val obj = JSONObject().apply {
+            put("title", updated.title)
+            if (updated.packageName != null) put("packageName", updated.packageName)
+        }
+        appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_COMPANION_CARD_JSON, obj.toString())
+            .apply()
+    }
+
+    fun saveWeatherLocation(context: Context, location: WeatherLocation) {
+        val appCtx = context.applicationContext
+        ensureInitialized(appCtx)
+        weatherLocation = location
+        val obj = JSONObject().apply {
+            put("query", location.query)
+            put("displayName", location.displayName)
+            put("latitude", location.latitude)
+            put("longitude", location.longitude)
+        }
+        appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_WEATHER_LOCATION_JSON, obj.toString())
+            .apply()
+    }
+
+    fun saveWeatherSnapshot(context: Context, snapshot: WeatherSnapshot) {
+        val appCtx = context.applicationContext
+        ensureInitialized(appCtx)
+        weatherSnapshot = snapshot
+        val obj = JSONObject().apply {
+            put("cityName", snapshot.cityName)
+            put("tempC", snapshot.tempC)
+            put("weatherCode", snapshot.weatherCode)
+            put("updatedAtMillis", snapshot.updatedAtMillis)
+        }
+        appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_WEATHER_SNAPSHOT_JSON, obj.toString())
+            .apply()
     }
 
     private fun buildInitialDefaultCards(context: Context): List<LauncherCard> {
@@ -219,7 +377,7 @@ object LauncherStore {
         )
     }
 
-    private fun persist(context: Context, list: List<LauncherCard>) {
+    private fun persistCards(context: Context, list: List<LauncherCard>) {
         val array = JSONArray()
         list.forEach { card ->
             val obj = JSONObject().apply {
@@ -276,5 +434,45 @@ object LauncherStore {
             }
             result
         }.getOrDefault(emptyList())
+    }
+
+    private fun parseCompanionCardJson(raw: String): CompanionQuickCard {
+        return runCatching {
+            val obj = JSONObject(raw)
+            val title = obj.optString("title", "")
+            val pkg = if (obj.has("packageName") && !obj.isNull("packageName")) {
+                obj.optString("packageName").takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            CompanionQuickCard(title = title, packageName = pkg)
+        }.getOrDefault(CompanionQuickCard())
+    }
+
+    private fun parseWeatherLocationJson(raw: String): WeatherLocation? {
+        return runCatching {
+            val obj = JSONObject(raw)
+            val query = obj.optString("query").takeIf { it.isNotBlank() } ?: return null
+            val displayName = obj.optString("displayName").ifBlank { query }
+            val lat = obj.getDouble("latitude")
+            val lon = obj.getDouble("longitude")
+            WeatherLocation(query = query, displayName = displayName, latitude = lat, longitude = lon)
+        }.getOrNull()
+    }
+
+    private fun parseWeatherSnapshotJson(raw: String): WeatherSnapshot? {
+        return runCatching {
+            val obj = JSONObject(raw)
+            val cityName = obj.optString("cityName").takeIf { it.isNotBlank() } ?: return null
+            val tempC = obj.getInt("tempC")
+            val weatherCode = obj.optInt("weatherCode", 0)
+            val updatedAt = obj.optLong("updatedAtMillis", 0L)
+            WeatherSnapshot(
+                cityName = cityName,
+                tempC = tempC,
+                weatherCode = weatherCode,
+                updatedAtMillis = updatedAt
+            )
+        }.getOrNull()
     }
 }

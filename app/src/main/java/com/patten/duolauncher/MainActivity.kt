@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Display
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -23,7 +25,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -38,12 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +69,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         LauncherStore.ensureInitialized(this)
 
-        // Automatically open the companion settings/status screen on the second display if connected.
+        // Automatically open the companion dashboard on the second display if connected.
         launchCompanionOnSecondDisplay(this, silentIfMissing = true, allowSingleScreenFallback = false)
 
         setContent {
@@ -85,6 +83,47 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val isDown = event.action == KeyEvent.ACTION_DOWN
+        val isUp = event.action == KeyEvent.ACTION_UP
+
+        if (LauncherControlBridge.isAllAppsOpen()) {
+            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B) {
+                if (isDown && event.repeatCount == 0) {
+                    LauncherControlBridge.closeAllAppsIfOpen()
+                }
+                if (isDown || isUp) return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        val handled = when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_BUTTON_L1 -> {
+                if (isDown) LauncherControlBridge.moveSelection(-1)
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_R1 -> {
+                if (isDown) LauncherControlBridge.moveSelection(+1)
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+                if (isDown && event.repeatCount == 0) LauncherControlBridge.activateSelected()
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_START -> {
+                if (isDown && event.repeatCount == 0) LauncherControlBridge.openBottomCompanion()
+                true
+            }
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B -> {
+                // Keep home launcher alive on Back / B
+                true
+            }
+            else -> false
+        }
+        return if (handled && (isDown || isUp)) true else super.dispatchKeyEvent(event)
     }
 }
 
@@ -100,15 +139,92 @@ class BottomCompanionActivity : ComponentActivity() {
         setContent {
             BottomCompanionRoot(
                 onOpenDefaultLauncherPicker = { openDefaultLauncherChooser(this) },
-                onBackToMain = {
-                    val intent = Intent(this, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                    val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY)
-                    startActivity(intent, options.toBundle())
-                }
+                onLaunchOnBottomScreen = { pkg -> launchPackageOnBottomDisplay(this, pkg) }
             )
         }
+    }
+
+    override fun onDestroy() {
+        LauncherControlBridge.isBottomTextInputFocused = false
+        super.onDestroy()
+    }
+
+    /**
+     * Route all physical gamepad / D-pad keys straight to the main (top) screen
+     * so the bottom screen stays strictly touch-operated and never steals physical control.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val isDown = event.action == KeyEvent.ACTION_DOWN
+        val isUp = event.action == KeyEvent.ACTION_UP
+
+        // Allow system Back to dismiss the on-screen keyboard while typing
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (LauncherControlBridge.isBottomTextInputFocused) {
+                return super.dispatchKeyEvent(event)
+            }
+            if (LauncherControlBridge.isAllAppsOpen()) {
+                if (isDown && event.repeatCount == 0) {
+                    LauncherControlBridge.closeAllAppsIfOpen()
+                }
+                if (isDown || isUp) return true
+            }
+            // Prevent physical Back from accidentally closing the bottom companion dashboard
+            if (isDown || isUp) return true
+        }
+
+        // Let Enter pass through to IME when editing a text field on the bottom screen
+        if (code == KeyEvent.KEYCODE_ENTER && LauncherControlBridge.isBottomTextInputFocused) {
+            return super.dispatchKeyEvent(event)
+        }
+
+        val isMainControlKey = when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A,
+            KeyEvent.KEYCODE_BUTTON_B,
+            KeyEvent.KEYCODE_BUTTON_X,
+            KeyEvent.KEYCODE_BUTTON_Y,
+            KeyEvent.KEYCODE_BUTTON_L1,
+            KeyEvent.KEYCODE_BUTTON_R1,
+            KeyEvent.KEYCODE_BUTTON_L2,
+            KeyEvent.KEYCODE_BUTTON_R2,
+            KeyEvent.KEYCODE_BUTTON_START,
+            KeyEvent.KEYCODE_BUTTON_SELECT,
+            KeyEvent.KEYCODE_BUTTON_THUMBL,
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> true
+            else -> false
+        }
+
+        if (!isMainControlKey) {
+            return super.dispatchKeyEvent(event)
+        }
+
+        if (isDown) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_BUTTON_L1 -> {
+                    LauncherControlBridge.moveSelection(-1)
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_R1 -> {
+                    LauncherControlBridge.moveSelection(+1)
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (event.repeatCount == 0) {
+                        LauncherControlBridge.activateSelected()
+                    }
+                }
+                KeyEvent.KEYCODE_BUTTON_B -> {
+                    if (event.repeatCount == 0) {
+                        LauncherControlBridge.closeAllAppsIfOpen()
+                    }
+                }
+            }
+        }
+        return true
     }
 }
 
@@ -157,10 +273,59 @@ internal fun launchCompanionOnSecondDisplay(
         }
         runCatching { context.startActivity(intent) }
         if (!silentIfMissing) {
-            Toast.makeText(context, "未检测到副屏，已在当前屏打开设置", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "未检测到副屏，已在当前屏打开副屏面板", Toast.LENGTH_SHORT).show()
         }
     } else if (!silentIfMissing) {
         Toast.makeText(context, "未检测到副屏", Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun launchPackageOnMainDisplay(context: Context, packageName: String) {
+    val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+    if (intent == null) {
+        Toast.makeText(context, "未找到已绑定应用，请在副屏重新选择", Toast.LENGTH_SHORT).show()
+        return
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+    runCatching {
+        context.startActivity(intent, options.toBundle())
+    }.onFailure {
+        runCatching { context.startActivity(intent) }
+            .onFailure { Toast.makeText(context, "无法启动该应用", Toast.LENGTH_SHORT).show() }
+    }
+}
+
+internal fun launchPackageOnBottomDisplay(activity: ComponentActivity, packageName: String) {
+    val intent = activity.packageManager.getLaunchIntentForPackage(packageName)
+    if (intent == null) {
+        Toast.makeText(activity, "未找到已绑定应用，请在设置中重新选择", Toast.LENGTH_SHORT).show()
+        return
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    val dm = activity.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+    val secondaryDisplayId = dm.displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }?.displayId
+    val currentDisplayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        activity.display?.displayId
+    } else {
+        null
+    }
+    val targetDisplayId = secondaryDisplayId ?: currentDisplayId
+
+    val launched = if (targetDisplayId != null) {
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplayId)
+        runCatching {
+            activity.startActivity(intent, options.toBundle())
+            true
+        }.getOrDefault(false)
+    } else {
+        false
+    }
+
+    if (!launched) {
+        runCatching { activity.startActivity(intent) }
+            .onFailure { Toast.makeText(activity, "无法在副屏启动该应用", Toast.LENGTH_SHORT).show() }
     }
 }
 
@@ -180,13 +345,7 @@ private fun launchCardAction(
         onOpenBottomCompanion()
         return
     }
-    val intent = context.packageManager.getLaunchIntentForPackage(pkg)
-    if (intent != null) {
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        return
-    }
-    Toast.makeText(context, "未找到已绑定应用，请在副屏重新选择", Toast.LENGTH_SHORT).show()
+    launchPackageOnMainDisplay(context, pkg)
 }
 
 @Composable
@@ -195,9 +354,56 @@ fun LauncherRoot(
 ) {
     val context = LocalContext.current
     var showAllApps by remember { mutableStateOf(false) }
+    var selectedIndex by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         LauncherStore.ensureInitialized(context)
+    }
+
+    val cards = LauncherStore.cards
+    val safeSelectedIndex = if (cards.isEmpty()) 0 else selectedIndex.coerceIn(0, cards.lastIndex)
+    LaunchedEffect(cards.size) {
+        if (cards.isNotEmpty() && selectedIndex >= cards.size) {
+            selectedIndex = cards.lastIndex
+        }
+    }
+
+    // Register live handlers so physical buttons (from either screen) always operate the main screen.
+    DisposableEffect(context, onOpenBottomCompanion) {
+        LauncherControlBridge.registerMainScreen(
+            onMoveSelection = { delta ->
+                val list = LauncherStore.cards
+                if (list.isNotEmpty() && !showAllApps) {
+                    val current = selectedIndex.coerceIn(0, list.lastIndex)
+                    selectedIndex = (current + delta + list.size) % list.size
+                }
+            },
+            onActivateSelected = {
+                if (!showAllApps) {
+                    val list = LauncherStore.cards
+                    val card = list.getOrNull(selectedIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0)))
+                    if (card != null) {
+                        launchCardAction(
+                            context = context,
+                            card = card,
+                            onOpenAllApps = { showAllApps = true },
+                            onOpenBottomCompanion = onOpenBottomCompanion
+                        )
+                    }
+                }
+            },
+            onCloseAllApps = {
+                if (showAllApps) {
+                    showAllApps = false
+                    true
+                } else {
+                    false
+                }
+            },
+            onOpenBottomCompanion = onOpenBottomCompanion,
+            isAllAppsOpen = { showAllApps }
+        )
+        onDispose { LauncherControlBridge.unregisterMainScreen() }
     }
 
     BackHandler(enabled = showAllApps) {
@@ -207,22 +413,22 @@ fun LauncherRoot(
     if (showAllApps) {
         AllAppsDrawerScreen(
             onBack = { showAllApps = false },
-            onLaunchApp = { pkg ->
-                val intent = context.packageManager.getLaunchIntentForPackage(pkg)
-                if (intent != null) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                } else {
-                    Toast.makeText(context, "无法启动该应用", Toast.LENGTH_SHORT).show()
-                }
-            }
+            onLaunchApp = { pkg -> launchPackageOnMainDisplay(context, pkg) }
         )
     } else {
         TopLauncherScreen(
-            cards = LauncherStore.cards,
+            cards = cards,
+            selectedIndex = safeSelectedIndex,
             artworkVersion = LauncherStore.artworkVersion,
-            onOpenAllApps = { showAllApps = true },
-            onOpenBottomCompanion = onOpenBottomCompanion
+            onSelectIndex = { selectedIndex = it },
+            onActivateCard = { card ->
+                launchCardAction(
+                    context = context,
+                    card = card,
+                    onOpenAllApps = { showAllApps = true },
+                    onOpenBottomCompanion = onOpenBottomCompanion
+                )
+            }
         )
     }
 }
@@ -230,27 +436,13 @@ fun LauncherRoot(
 @Composable
 fun TopLauncherScreen(
     cards: List<LauncherCard>,
+    selectedIndex: Int,
     artworkVersion: Int,
-    onOpenAllApps: () -> Unit,
-    onOpenBottomCompanion: () -> Unit
+    onSelectIndex: (Int) -> Unit,
+    onActivateCard: (LauncherCard) -> Unit
 ) {
-    val context = LocalContext.current
-    val focusRequester = remember { FocusRequester() }
-    var selectedIndex by remember { mutableIntStateOf(0) }
-
-    // Keep selectedIndex safely within bounds when cards are added/removed on the bottom screen.
-    val safeSelectedIndex = if (cards.isEmpty()) 0 else selectedIndex.coerceIn(0, cards.lastIndex)
-    LaunchedEffect(cards.size) {
-        if (cards.isNotEmpty() && selectedIndex >= cards.size) {
-            selectedIndex = cards.lastIndex
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-    }
-
-    val focusedCard = cards.getOrNull(safeSelectedIndex)
+    val latestSelected by rememberUpdatedState(selectedIndex)
+    val focusedCard = cards.getOrNull(selectedIndex)
     val targetGlow = focusedCard?.accent ?: Color(0xFF93C5FD)
     val animatedGlow by animateColorAsState(
         targetValue = targetGlow,
@@ -263,8 +455,6 @@ fun TopLauncherScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .focusRequester(focusRequester)
-            .focusable()
             .pointerInput(cards.size) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragAccumulator = 0f },
@@ -275,57 +465,20 @@ fun TopLauncherScreen(
                         dragAccumulator += dragAmount
                         val threshold = 72f
                         if (dragAccumulator <= -threshold) {
-                            selectedIndex = (selectedIndex.coerceIn(0, cards.lastIndex) + 1) % cards.size
+                            onSelectIndex((latestSelected + 1) % cards.size)
                             dragAccumulator = 0f
                         } else if (dragAccumulator >= threshold) {
-                            selectedIndex = (selectedIndex.coerceIn(0, cards.lastIndex) - 1 + cards.size) % cards.size
+                            onSelectIndex((latestSelected - 1 + cards.size) % cards.size)
                             dragAccumulator = 0f
                         }
                     }
                 )
             }
-            .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    when (event.key) {
-                        Key.DirectionLeft, Key.ButtonL1 -> {
-                            if (cards.isNotEmpty()) {
-                                selectedIndex = (safeSelectedIndex - 1 + cards.size) % cards.size
-                            }
-                            true
-                        }
-                        Key.DirectionRight, Key.ButtonR1 -> {
-                            if (cards.isNotEmpty()) {
-                                selectedIndex = (safeSelectedIndex + 1) % cards.size
-                            }
-                            true
-                        }
-                        Key.DirectionDown, Key.Menu, Key.ButtonStart -> {
-                            onOpenBottomCompanion()
-                            true
-                        }
-                        Key.DirectionCenter, Key.Enter, Key.ButtonA -> {
-                            focusedCard?.let { card ->
-                                launchCardAction(
-                                    context = context,
-                                    card = card,
-                                    onOpenAllApps = onOpenAllApps,
-                                    onOpenBottomCompanion = onOpenBottomCompanion
-                                )
-                            }
-                            true
-                        }
-                        else -> false
-                    }
-                } else {
-                    false
-                }
-            }
     ) {
-        // Animated twilight sky with white snowflakes settling onto white snow ground
+        // Animated twilight sky with white snowflakes settling onto dual-color flowing snow waves
         SnowfallNightBackground(accentGlow = animatedGlow)
 
         if (cards.isEmpty()) {
-            // Pure empty state guiding user to add cards on the bottom companion screen
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -344,7 +497,7 @@ fun TopLauncherScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "请在副屏添加自定义卡片",
+                    text = "请在副屏点击「设置」添加卡片",
                     color = Color.White.copy(alpha = 0.72f),
                     fontSize = 13.sp
                 )
@@ -360,8 +513,7 @@ fun TopLauncherScreen(
                 contentAlignment = Alignment.Center
             ) {
                 cards.forEachIndexed { index, card ->
-                    val offsetIndex = index - safeSelectedIndex
-                    // Only compose/animate nearby cards so large decks remain fluid
+                    val offsetIndex = index - selectedIndex
                     if (abs(offsetIndex) <= 4) {
                         key(card.id) {
                             LauncherDeckCard(
@@ -369,15 +521,10 @@ fun TopLauncherScreen(
                                 offsetIndex = offsetIndex,
                                 artworkVersion = artworkVersion,
                                 onClick = {
-                                    if (index == safeSelectedIndex) {
-                                        launchCardAction(
-                                            context = context,
-                                            card = card,
-                                            onOpenAllApps = onOpenAllApps,
-                                            onOpenBottomCompanion = onOpenBottomCompanion
-                                        )
+                                    if (index == selectedIndex) {
+                                        onActivateCard(card)
                                     } else {
-                                        selectedIndex = index
+                                        onSelectIndex(index)
                                     }
                                 }
                             )
@@ -386,7 +533,7 @@ fun TopLauncherScreen(
                 }
             }
 
-            // Minimal pagination indicator resting gracefully right above the snowline
+            // Minimal pagination indicator above the snow waves
             if (cards.size > 1) {
                 Row(
                     modifier = Modifier
@@ -398,7 +545,7 @@ fun TopLauncherScreen(
                 ) {
                     if (cards.size <= 14) {
                         cards.forEachIndexed { index, _ ->
-                            val isCurrent = index == safeSelectedIndex
+                            val isCurrent = index == selectedIndex
                             val dotWidth by animateDpAsState(
                                 targetValue = if (isCurrent) 18.dp else 6.dp,
                                 animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f),
@@ -423,7 +570,7 @@ fun TopLauncherScreen(
                                 .padding(horizontal = 10.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = "${safeSelectedIndex + 1} / ${cards.size}",
+                                text = "${selectedIndex + 1} / ${cards.size}",
                                 color = Color(0xFF1A2638),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -520,7 +667,6 @@ private fun LauncherDeckCard(
                 )
             }
             else -> {
-                // Clean minimalist placeholder artwork when no image is chosen yet
                 CardPlaceholderGraphic(
                     card = card,
                     modifier = Modifier
