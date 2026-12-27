@@ -114,7 +114,7 @@ fun BottomCompanionRoot(
         onResult = onImageSelected
     )
 
-    val launchImagePicker = {
+    val launchImagePicker: () -> Unit = {
         runCatching {
             mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }.onFailure {
