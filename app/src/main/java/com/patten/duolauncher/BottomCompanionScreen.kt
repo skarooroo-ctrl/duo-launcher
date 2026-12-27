@@ -157,6 +157,17 @@ fun BottomCompanionRoot(
     var pendingImageTarget by remember { mutableStateOf<ImagePickTarget?>(null) }
     var pendingDeleteCard by remember { mutableStateOf<LauncherCard?>(null) }
 
+    DisposableEffect(Unit) {
+        LauncherControlBridge.registerBottomDashboardReset {
+            LauncherControlBridge.isBottomTextInputFocused = false
+            appPickTarget = null
+            mainCardDraft = null
+            pendingDeleteCard = null
+            inSettings = false
+        }
+        onDispose { LauncherControlBridge.unregisterBottomDashboardReset() }
+    }
+
     val deviceMetrics = rememberDeviceMetrics(context)
 
     val loadCompanionSlotDraft: (Int) -> Unit = { slotIndex ->

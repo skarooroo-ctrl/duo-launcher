@@ -91,6 +91,20 @@ class MainActivity : ComponentActivity() {
         LauncherAudioEngine.setMainVisible(true)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            LauncherControlBridge.closeAllAppsIfOpen()
+            LauncherControlBridge.resetBottomToDashboard()
+            launchCompanionOnSecondDisplay(
+                context = this,
+                silentIfMissing = true,
+                allowSingleScreenFallback = false
+            )
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         LauncherAudioEngine.setMainVisible(false)
@@ -159,6 +173,13 @@ class BottomCompanionActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        LauncherControlBridge.isBottomTextInputFocused = false
+        LauncherControlBridge.resetBottomToDashboard()
     }
 
     override fun onDestroy() {

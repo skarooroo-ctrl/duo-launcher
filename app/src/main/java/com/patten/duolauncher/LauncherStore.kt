@@ -50,6 +50,7 @@ object LauncherControlBridge {
     private var closeAllAppsHandler: (() -> Boolean)? = null
     private var openBottomCompanionHandler: (() -> Unit)? = null
     private var isAllAppsOpenProvider: (() -> Boolean)? = null
+    private var resetBottomToDashboardHandler: (() -> Unit)? = null
 
     fun registerMainScreen(
         onMoveSelection: (Int) -> Unit,
@@ -95,6 +96,18 @@ object LauncherControlBridge {
         val handler = openBottomCompanionHandler ?: return false
         handler()
         return true
+    }
+
+    fun registerBottomDashboardReset(onReset: () -> Unit) {
+        resetBottomToDashboardHandler = onReset
+    }
+
+    fun unregisterBottomDashboardReset() {
+        resetBottomToDashboardHandler = null
+    }
+
+    fun resetBottomToDashboard() {
+        resetBottomToDashboardHandler?.invoke()
     }
 }
 
