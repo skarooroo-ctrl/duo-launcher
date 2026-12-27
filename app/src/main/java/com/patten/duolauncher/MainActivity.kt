@@ -299,7 +299,11 @@ internal fun launchCompanionOnSecondDisplay(
     val targetDisplay = displayManager.displays.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
     if (targetDisplay != null) {
         val intent = Intent(context, BottomCompanionActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
         }
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplay.displayId)
         runCatching { context.startActivity(intent, options.toBundle()) }
