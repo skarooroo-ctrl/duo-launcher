@@ -17,6 +17,8 @@ private const val KEY_CARDS_JSON = "cards_json_v1"
 private const val KEY_COMPANION_CARD_JSON = "companion_card_json_v1"
 private const val KEY_WEATHER_LOCATION_JSON = "weather_location_json_v1"
 private const val KEY_WEATHER_SNAPSHOT_JSON = "weather_snapshot_json_v1"
+private const val KEY_SFX_ENABLED = "sfx_enabled_v1"
+private const val KEY_SNOW_BGM_ENABLED = "snow_bgm_enabled_v1"
 
 internal const val COMPANION_CARD_ARTWORK_ID = "companion_quick"
 
@@ -105,6 +107,12 @@ object LauncherStore {
     var weatherSnapshot by mutableStateOf<WeatherSnapshot?>(null)
         private set
 
+    var sfxEnabled by mutableStateOf(true)
+        private set
+
+    var snowBgmEnabled by mutableStateOf(true)
+        private set
+
     var artworkVersion by mutableIntStateOf(0)
         private set
 
@@ -156,6 +164,9 @@ object LauncherStore {
 
         weatherSnapshot = prefs.getString(KEY_WEATHER_SNAPSHOT_JSON, null)
             ?.let(::parseWeatherSnapshotJson)
+
+        sfxEnabled = prefs.getBoolean(KEY_SFX_ENABLED, true)
+        snowBgmEnabled = prefs.getBoolean(KEY_SNOW_BGM_ENABLED, true)
 
         initialized = true
     }
@@ -326,6 +337,30 @@ object LauncherStore {
             .edit()
             .putString(KEY_WEATHER_SNAPSHOT_JSON, obj.toString())
             .apply()
+    }
+
+    fun setSfxEnabled(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext
+        ensureInitialized(appCtx)
+        sfxEnabled = enabled
+        appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SFX_ENABLED, enabled)
+            .apply()
+        if (enabled) {
+            LauncherAudioEngine.playConfirm()
+        }
+    }
+
+    fun setSnowBgmEnabled(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext
+        ensureInitialized(appCtx)
+        snowBgmEnabled = enabled
+        appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SNOW_BGM_ENABLED, enabled)
+            .apply()
+        LauncherAudioEngine.syncBgmState()
     }
 
     private fun buildInitialDefaultCards(context: Context): List<LauncherCard> {

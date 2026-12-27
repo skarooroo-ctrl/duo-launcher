@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         LauncherStore.ensureInitialized(this)
+        LauncherAudioEngine.init(this)
 
         // Automatically open the companion dashboard on the second display if connected.
         launchCompanionOnSecondDisplay(this, silentIfMissing = true, allowSingleScreenFallback = false)
@@ -83,6 +84,16 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        LauncherAudioEngine.setMainVisible(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        LauncherAudioEngine.setMainVisible(false)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -135,6 +146,7 @@ class BottomCompanionActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         LauncherStore.ensureInitialized(this)
+        LauncherAudioEngine.init(this)
 
         setContent {
             BottomCompanionRoot(
@@ -375,7 +387,11 @@ fun LauncherRoot(
                 val list = LauncherStore.cards
                 if (list.isNotEmpty() && !showAllApps) {
                     val current = selectedIndex.coerceIn(0, list.lastIndex)
-                    selectedIndex = (current + delta + list.size) % list.size
+                    val next = (current + delta + list.size) % list.size
+                    if (next != current) {
+                        selectedIndex = next
+                        LauncherAudioEngine.playMove()
+                    }
                 }
             },
             onActivateSelected = {
@@ -383,6 +399,7 @@ fun LauncherRoot(
                     val list = LauncherStore.cards
                     val card = list.getOrNull(selectedIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0)))
                     if (card != null) {
+                        LauncherAudioEngine.playConfirm()
                         launchCardAction(
                             context = context,
                             card = card,
@@ -394,6 +411,7 @@ fun LauncherRoot(
             },
             onCloseAllApps = {
                 if (showAllApps) {
+                    LauncherAudioEngine.playBack()
                     showAllApps = false
                     true
                 } else {
@@ -407,21 +425,34 @@ fun LauncherRoot(
     }
 
     BackHandler(enabled = showAllApps) {
+        LauncherAudioEngine.playBack()
         showAllApps = false
     }
 
     if (showAllApps) {
         AllAppsDrawerScreen(
-            onBack = { showAllApps = false },
-            onLaunchApp = { pkg -> launchPackageOnMainDisplay(context, pkg) }
+            onBack = {
+                LauncherAudioEngine.playBack()
+                showAllApps = false
+            },
+            onLaunchApp = { pkg ->
+                LauncherAudioEngine.playConfirm()
+                launchPackageOnMainDisplay(context, pkg)
+            }
         )
     } else {
         TopLauncherScreen(
             cards = cards,
             selectedIndex = safeSelectedIndex,
             artworkVersion = LauncherStore.artworkVersion,
-            onSelectIndex = { selectedIndex = it },
+            onSelectIndex = { nextIdx ->
+                if (nextIdx != safeSelectedIndex) {
+                    selectedIndex = nextIdx
+                    LauncherAudioEngine.playMove()
+                }
+            },
             onActivateCard = { card ->
+                LauncherAudioEngine.playConfirm()
                 launchCardAction(
                     context = context,
                     card = card,

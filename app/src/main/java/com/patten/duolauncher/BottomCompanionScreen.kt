@@ -30,6 +30,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -115,8 +117,12 @@ private data class CompanionCardDraft(
 private data class DeviceMetrics(
     val batteryPct: Int = -1,
     val isCharging: Boolean = false,
-    val ramValue: String = "--",
-    val storageValue: String = "--",
+    val ramUsedPct: Int = 0,
+    val ramUsedFraction: Float = 0f,
+    val ramAvailText: String = "--",
+    val storageUsedPct: Int = 0,
+    val storageUsedFraction: Float = 0f,
+    val storageAvailText: String = "--",
     val displayCount: Int = 1,
     val isDefaultHome: Boolean = false
 )
@@ -469,7 +475,11 @@ fun BottomCompanionRoot(
                         }
                     },
                     isDefaultHome = deviceMetrics.isDefaultHome,
-                    onOpenDefaultLauncherPicker = onOpenDefaultLauncherPicker
+                    onOpenDefaultLauncherPicker = onOpenDefaultLauncherPicker,
+                    sfxEnabled = LauncherStore.sfxEnabled,
+                    onToggleSfx = { LauncherStore.setSfxEnabled(context, it) },
+                    snowBgmEnabled = LauncherStore.snowBgmEnabled,
+                    onToggleSnowBgm = { LauncherStore.setSnowBgmEnabled(context, it) }
                 )
             }
         }
@@ -511,8 +521,12 @@ fun BottomCompanionRoot(
 private fun rememberDeviceMetrics(context: Context): DeviceMetrics {
     var batteryPct by remember { mutableIntStateOf(-1) }
     var isCharging by remember { mutableStateOf(false) }
-    var ramValue by remember { mutableStateOf("--") }
-    var storageValue by remember { mutableStateOf("--") }
+    var ramUsedPct by remember { mutableIntStateOf(0) }
+    var ramUsedFraction by remember { mutableFloatStateOf(0f) }
+    var ramAvailText by remember { mutableStateOf("--") }
+    var storageUsedPct by remember { mutableIntStateOf(0) }
+    var storageUsedFraction by remember { mutableFloatStateOf(0f) }
+    var storageAvailText by remember { mutableStateOf("--") }
     var displayCount by remember { mutableIntStateOf(1) }
     var isDefaultHome by remember { mutableStateOf(false) }
 
@@ -550,27 +564,43 @@ private fun rememberDeviceMetrics(context: Context): DeviceMetrics {
                 val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
                 val memInfo = ActivityManager.MemoryInfo()
                 am.getMemoryInfo(memInfo)
-                val availRam = memInfo.availMem / (1024f * 1024f * 1024f)
-                val totalRam = memInfo.totalMem / (1024f * 1024f * 1024f)
-                val ramStr = String.format(Locale.US, "%.1f/%.0fG", availRam, totalRam)
+                val totalRamBytes = memInfo.totalMem.coerceAtLeast(1L)
+                val usedRamBytes = (totalRamBytes - memInfo.availMem).coerceAtLeast(0L)
+                val ramFrac = (usedRamBytes.toFloat() / totalRamBytes.toFloat()).coerceIn(0f, 1f)
+                val ramPct = (ramFrac * 100f).toInt().coerceIn(0, 100)
+                val availRamGb = memInfo.availMem / (1024f * 1024f * 1024f)
+                val totalRamGb = totalRamBytes / (1024f * 1024f * 1024f)
+                val ramAvail = String.format(Locale.US, "余 %.1f/%.0fG", availRamGb, totalRamGb)
 
                 val stat = StatFs(context.filesDir.absolutePath)
-                val availDisk = stat.availableBytes / (1024f * 1024f * 1024f)
-                val totalDisk = stat.totalBytes / (1024f * 1024f * 1024f)
-                val diskStr = String.format(Locale.US, "%.0f/%.0fG", availDisk, totalDisk)
+                val totalDiskBytes = stat.totalBytes.coerceAtLeast(1L)
+                val usedDiskBytes = (totalDiskBytes - stat.availableBytes).coerceAtLeast(0L)
+                val diskFrac = (usedDiskBytes.toFloat() / totalDiskBytes.toFloat()).coerceIn(0f, 1f)
+                val diskPct = (diskFrac * 100f).toInt().coerceIn(0, 100)
+                val availDiskGb = stat.availableBytes / (1024f * 1024f * 1024f)
+                val totalDiskGb = totalDiskBytes / (1024f * 1024f * 1024f)
+                val diskAvail = String.format(Locale.US, "余 %.0f/%.0fG", availDiskGb, totalDiskGb)
 
                 val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
                 val count = dm.displays.size
                 val defHome = isCurrentDefaultLauncher(context)
                 DeviceMetrics(
-                    ramValue = ramStr,
-                    storageValue = diskStr,
+                    ramUsedPct = ramPct,
+                    ramUsedFraction = ramFrac,
+                    ramAvailText = ramAvail,
+                    storageUsedPct = diskPct,
+                    storageUsedFraction = diskFrac,
+                    storageAvailText = diskAvail,
                     displayCount = count,
                     isDefaultHome = defHome
                 )
             }
-            ramValue = snap.ramValue
-            storageValue = snap.storageValue
+            ramUsedPct = snap.ramUsedPct
+            ramUsedFraction = snap.ramUsedFraction
+            ramAvailText = snap.ramAvailText
+            storageUsedPct = snap.storageUsedPct
+            storageUsedFraction = snap.storageUsedFraction
+            storageAvailText = snap.storageAvailText
             displayCount = snap.displayCount
             isDefaultHome = snap.isDefaultHome
             delay(5000L)
@@ -580,8 +610,12 @@ private fun rememberDeviceMetrics(context: Context): DeviceMetrics {
     return DeviceMetrics(
         batteryPct = batteryPct,
         isCharging = isCharging,
-        ramValue = ramValue,
-        storageValue = storageValue,
+        ramUsedPct = ramUsedPct,
+        ramUsedFraction = ramUsedFraction,
+        ramAvailText = ramAvailText,
+        storageUsedPct = storageUsedPct,
+        storageUsedFraction = storageUsedFraction,
+        storageAvailText = storageAvailText,
         displayCount = displayCount,
         isDefaultHome = isDefaultHome
     )
@@ -653,188 +687,201 @@ private fun BottomDashboardScreen(
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Hero Card: Time, Date, Weather
-            Column(
+            // Hero Card: Time, Date, Weather with Dynamic Weather-Reactive Backdrop
+            val heroShape = RoundedCornerShape(20.dp)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1.22f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF1A253B), Color(0xFF131B2C))
-                        )
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .weight(1.20f)
+                    .clip(heroShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), heroShape)
             ) {
-                // Time & Date Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
+                WeatherDynamicBackdrop(weatherCode = weatherSnapshot?.weatherCode)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = timeText,
-                        color = Color.White,
-                        fontSize = 44.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    Column(horizontalAlignment = Alignment.End) {
+                    // Time & Date Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
                         Text(
-                            text = dateText,
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = timeText,
+                            color = Color.White,
+                            fontSize = 44.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (metrics.displayCount > 1) AccentMint else AccentAmber)
-                            )
+                        Column(horizontalAlignment = Alignment.End) {
                             Text(
-                                text = if (metrics.displayCount > 1) "双屏在线" else "单屏模式",
-                                color = Color.White.copy(alpha = 0.52f),
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color.White.copy(alpha = 0.08f))
-                )
-
-                // Weather Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
-                        .clickable {
-                            if (weatherLocation == null) onOpenWeatherSettings()
-                            else onRefreshWeather()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    when {
-                        weatherLocation == null -> {
-                            Text(
-                                text = "🌤️ 未设置天气城市",
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = "去设置 →",
-                                color = AccentSky,
-                                fontSize = 12.sp,
+                                text = dateText,
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                        }
-                        weatherSnapshot != null -> {
+                            Spacer(modifier = Modifier.height(3.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(
-                                    text = weatherSnapshot.conditionEmoji(),
-                                    fontSize = 20.sp
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (metrics.displayCount > 1) AccentMint else AccentAmber)
                                 )
                                 Text(
-                                    text = "${weatherSnapshot.tempC}°C",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "${weatherSnapshot.conditionLabel()} · ${weatherSnapshot.cityName}",
-                                    color = Color.White.copy(alpha = 0.76f),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = if (metrics.displayCount > 1) "双屏在线" else "单屏模式",
+                                    color = Color.White.copy(alpha = 0.62f),
+                                    fontSize = 11.sp
                                 )
                             }
-                            Text(
-                                text = if (weatherLoading) "更新中..." else "刷新",
-                                color = AccentSky.copy(alpha = 0.9f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
                         }
-                        weatherLoading -> {
-                            Text(
-                                text = "⏳ 正在获取 ${weatherLocation.displayName} 天气...",
-                                color = Color.White.copy(alpha = 0.75f),
-                                fontSize = 13.sp
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = "⚠️ ${weatherLocation.displayName} ${weatherError ?: "天气暂无数据"}",
-                                color = AccentAmber,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = "重试",
-                                color = AccentSky,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(Color.White.copy(alpha = 0.12f))
+                    )
+
+                    // Weather Strip
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x38080D18))
+                            .clickable {
+                                if (weatherLocation == null) onOpenWeatherSettings()
+                                else onRefreshWeather()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        when {
+                            weatherLocation == null -> {
+                                Text(
+                                    text = "🌤️ 未设置天气城市",
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "去设置 →",
+                                    color = AccentSky,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            weatherSnapshot != null -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = weatherSnapshot.conditionEmoji(),
+                                        fontSize = 20.sp
+                                    )
+                                    Text(
+                                        text = "${weatherSnapshot.tempC}°C",
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${weatherSnapshot.conditionLabel()} · ${weatherSnapshot.cityName}",
+                                        color = Color.White.copy(alpha = 0.84f),
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = if (weatherLoading) "更新中..." else "刷新",
+                                    color = AccentSky.copy(alpha = 0.95f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            weatherLoading -> {
+                                Text(
+                                    text = "⏳ 正在获取 ${weatherLocation.displayName} 天气...",
+                                    color = Color.White.copy(alpha = 0.80f),
+                                    fontSize = 13.sp
+                                )
+                            }
+                            else -> {
+                                Text(
+                                    text = "⚠️ ${weatherLocation.displayName} ${weatherError ?: "天气暂无数据"}",
+                                    color = AccentAmber,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "重试",
+                                    color = AccentSky,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Bottom Row: Device Status (Battery / RAM / Storage)
+            // Bottom Row: Liquid-Filled Percentage Tiles (Battery / RAM / Storage)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.78f),
+                    .weight(0.80f),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val batteryAccent = when {
-                    metrics.isCharging -> AccentMint
-                    metrics.batteryPct in 0..20 -> DangerRed
-                    metrics.batteryPct in 21..40 -> AccentAmber
-                    else -> AccentMint
+                val batteryFraction = if (metrics.batteryPct >= 0) metrics.batteryPct / 100f else 0f
+                val batteryLiquidColor = when {
+                    metrics.isCharging -> Color(0xFF34D399)
+                    metrics.batteryPct in 0..20 -> Color(0xFFF87171)
+                    metrics.batteryPct in 21..40 -> Color(0xFFFBBF24)
+                    else -> Color(0xFF4ADE80)
                 }
-                DashboardMetricTile(
+                LiquidMetricTile(
                     label = "电量",
                     value = if (metrics.batteryPct >= 0) "${metrics.batteryPct}%" else "--",
-                    sub = if (metrics.isCharging) "充电中" else "剩余电量",
-                    accent = batteryAccent,
+                    sub = if (metrics.isCharging) "⚡ 充电中" else "剩余电量",
+                    fillFraction = batteryFraction,
+                    liquidColor = batteryLiquidColor,
+                    showBubbles = metrics.isCharging,
+                    phaseOffset = 0.0f,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                 )
-                DashboardMetricTile(
+                LiquidMetricTile(
                     label = "内存",
-                    value = metrics.ramValue,
-                    sub = "可用/总量",
-                    accent = AccentAmber,
+                    value = "${metrics.ramUsedPct}%",
+                    sub = metrics.ramAvailText,
+                    fillFraction = metrics.ramUsedFraction,
+                    liquidColor = Color(0xFFF59E0B),
+                    showBubbles = false,
+                    phaseOffset = 2.1f,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                 )
-                DashboardMetricTile(
+                LiquidMetricTile(
                     label = "空间",
-                    value = metrics.storageValue,
-                    sub = "可用/总量",
-                    accent = AccentLavender,
+                    value = "${metrics.storageUsedPct}%",
+                    sub = metrics.storageAvailText,
+                    fillFraction = metrics.storageUsedFraction,
+                    liquidColor = Color(0xFFA78BFA),
+                    showBubbles = false,
+                    phaseOffset = 4.2f,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -1085,7 +1132,11 @@ private fun SettingsHubScreen(
     weatherLoading: Boolean,
     onSaveCityAndRefresh: (String, (Boolean, String) -> Unit) -> Unit,
     isDefaultHome: Boolean,
-    onOpenDefaultLauncherPicker: () -> Unit
+    onOpenDefaultLauncherPicker: () -> Unit,
+    sfxEnabled: Boolean,
+    onToggleSfx: (Boolean) -> Unit,
+    snowBgmEnabled: Boolean,
+    onToggleSnowBgm: (Boolean) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Settings Top Navigation Bar
@@ -1168,7 +1219,11 @@ private fun SettingsHubScreen(
                     weatherLoading = weatherLoading,
                     onSaveCityAndRefresh = onSaveCityAndRefresh,
                     isDefaultHome = isDefaultHome,
-                    onOpenDefaultLauncherPicker = onOpenDefaultLauncherPicker
+                    onOpenDefaultLauncherPicker = onOpenDefaultLauncherPicker,
+                    sfxEnabled = sfxEnabled,
+                    onToggleSfx = onToggleSfx,
+                    snowBgmEnabled = snowBgmEnabled,
+                    onToggleSnowBgm = onToggleSnowBgm
                 )
             }
         }
@@ -1628,7 +1683,11 @@ private fun WeatherAndSystemSection(
     weatherLoading: Boolean,
     onSaveCityAndRefresh: (String, (Boolean, String) -> Unit) -> Unit,
     isDefaultHome: Boolean,
-    onOpenDefaultLauncherPicker: () -> Unit
+    onOpenDefaultLauncherPicker: () -> Unit,
+    sfxEnabled: Boolean,
+    onToggleSfx: (Boolean) -> Unit,
+    snowBgmEnabled: Boolean,
+    onToggleSnowBgm: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     var cityInput by remember(weatherLocation?.query) {
@@ -1731,6 +1790,80 @@ private fun WeatherAndSystemSection(
                     text = statusMessage!!,
                     color = if (statusSuccess) AccentMint else Color(0xFFFFB4BA),
                     fontSize = 12.sp
+                )
+            }
+        }
+
+        // Audio & Snow Ambience Settings Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SurfaceCardBg)
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("声音与氛围设置", color = AccentSky, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleSfx(!sfxEnabled) },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("主屏操作音效", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "切换卡片、确认启动、返回时播放轻脆提示音",
+                        color = Color.White.copy(alpha = 0.56f),
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = sfxEnabled,
+                    onCheckedChange = onToggleSfx,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0A1220),
+                        checkedTrackColor = AccentSky,
+                        uncheckedThumbColor = Color.White.copy(alpha = 0.72f),
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.16f)
+                    )
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.White.copy(alpha = 0.08f))
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleSnowBgm(!snowBgmEnabled) },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("雪天白噪音背景音", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "柔和雪夜微风与落雪环境音，进入游戏自动暂停",
+                        color = Color.White.copy(alpha = 0.56f),
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = snowBgmEnabled,
+                    onCheckedChange = onToggleSnowBgm,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0A1220),
+                        checkedTrackColor = AccentSky,
+                        uncheckedThumbColor = Color.White.copy(alpha = 0.72f),
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.16f)
+                    )
                 )
             }
         }
