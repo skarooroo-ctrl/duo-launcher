@@ -1848,9 +1848,9 @@ private fun WeatherAndSystemSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("雪天白噪音背景音", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("冬日 Lo-Fi 背景音乐", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "柔和雪夜微风与落雪环境音，进入游戏自动暂停",
+                        text = "舒缓循环的 Lo-Fi 氛围电钢音乐，进入游戏自动暂停",
                         color = Color.White.copy(alpha = 0.56f),
                         fontSize = 11.sp
                     )
