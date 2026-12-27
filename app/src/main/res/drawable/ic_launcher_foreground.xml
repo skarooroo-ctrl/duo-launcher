@@ -1,0 +1,55 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Upper Main Screen Bezel (RP Duo Top Display) -->
+    <path
+        android:fillColor="#E0101A2E"
+        android:pathData="M32,26 L76,26 A6,6 0 0,1 82,32 L82,51 A6,6 0 0,1 76,57 L32,57 A6,6 0 0,1 26,51 L26,32 A6,6 0 0,1 32,26 Z"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FF7DD3FC" />
+
+    <!-- Crisp geometric 'P' mark centered inside the top screen -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M46,32 L56.5,32 C61.2,32 64.2,34.7 64.2,38.8 C64.2,42.9 61.2,45.6 56.5,45.6 L50.8,45.6 L50.8,51.2 L46,51.2 Z M50.8,36.1 L50.8,41.6 L56.0,41.6 C58.1,41.6 59.4,40.5 59.4,38.85 C59.4,37.2 58.1,36.1 56.0,36.1 Z" />
+
+    <!-- Subtle dual-screen hinge accent -->
+    <path
+        android:pathData="M42,60.2 L66,60.2 A1.5,1.5 0 0,1 66,63.2 L42,63.2 A1.5,1.5 0 0,1 42,60.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="66"
+                android:endY="61.7"
+                android:startX="42"
+                android:startY="61.7"
+                android:type="linear">
+                <item android:color="#667DD3FC" android:offset="0.0" />
+                <item android:color="#FF7DD3FC" android:offset="0.5" />
+                <item android:color="#667DD3FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower Touch Companion Screen (RP Duo Bottom Display) -->
+    <path
+        android:fillColor="#E0111C31"
+        android:pathData="M37,66 L71,66 A5,5 0 0,1 76,71 L76,79 A5,5 0 0,1 71,84 L37,84 A5,5 0 0,1 32,79 L32,71 A5,5 0 0,1 37,66 Z"
+        android:strokeWidth="2.0"
+        android:strokeColor="#CCDCEBFF" />
+
+    <!-- Mini liquid status & quick-card accents inside the bottom screen -->
+    <path
+        android:fillColor="#FF4ADE80"
+        android:pathData="M38,71 L46,71 A2,2 0 0,1 48,73 L48,77 A2,2 0 0,1 46,79 L38,79 A2,2 0 0,1 36,77 L36,73 A2,2 0 0,1 38,71 Z" />
+    <path
+        android:fillColor="#FFF59E0B"
+        android:pathData="M52,71 L58,71 A2,2 0 0,1 60,73 L60,77 A2,2 0 0,1 58,79 L52,79 A2,2 0 0,1 50,77 L50,73 A2,2 0 0,1 52,71 Z" />
+    <path
+        android:fillColor="#FFA78BFA"
+        android:pathData="M64,71 L70,71 A2,2 0 0,1 72,73 L72,77 A2,2 0 0,1 70,79 L64,79 A2,2 0 0,1 62,77 L62,73 A2,2 0 0,1 64,71 Z" />
+</vector>

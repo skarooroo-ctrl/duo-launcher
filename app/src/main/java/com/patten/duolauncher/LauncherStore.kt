@@ -14,13 +14,17 @@ import java.util.UUID
 private const val LEGACY_PREFS_NAME = "duo_launcher_bindings"
 private const val STORE_PREFS_NAME = "duo_launcher_store"
 private const val KEY_CARDS_JSON = "cards_json_v1"
-private const val KEY_COMPANION_CARD_JSON = "companion_card_json_v1"
-private const val KEY_WEATHER_LOCATION_JSON = "weather_location_json_v1"
-private const val KEY_WEATHER_SNAPSHOT_JSON = "weather_snapshot_json_v1"
+private const val KEY_LEGACY_COMPANION_CARD_JSON = "companion_card_json_v1"
+private const val KEY_COMPANION_SLOTS_JSON = "companion_slots_json_v1"
 private const val KEY_SFX_ENABLED = "sfx_enabled_v1"
 private const val KEY_SNOW_BGM_ENABLED = "snow_bgm_enabled_v1"
 
-internal const val COMPANION_CARD_ARTWORK_ID = "companion_quick"
+internal const val COMPANION_SLOT_COUNT = 4
+
+internal fun companionSlotArtworkId(slotIndex: Int): String = when (slotIndex) {
+    0 -> "companion_quick" // Backward-compatible artwork ID for the main right-side card
+    else -> "companion_slot_$slotIndex"
+}
 
 data class CompanionQuickCard(
     val title: String = "",
@@ -98,13 +102,12 @@ object LauncherStore {
     var cards by mutableStateOf<List<LauncherCard>>(emptyList())
         private set
 
-    var companionCard by mutableStateOf(CompanionQuickCard())
-        private set
-
-    var weatherLocation by mutableStateOf<WeatherLocation?>(null)
-        private set
-
-    var weatherSnapshot by mutableStateOf<WeatherSnapshot?>(null)
+    /**
+     * 4 customizable companion quick cards:
+     * - slot 0: large card on the right column
+     * - slots 1..3: three horizontal quick cards right below the compact clock card
+     */
+    var companionSlots by mutableStateOf(List(COMPANION_SLOT_COUNT) { CompanionQuickCard() })
         private set
 
     var sfxEnabled by mutableStateOf(true)
@@ -116,7 +119,7 @@ object LauncherStore {
     var artworkVersion by mutableIntStateOf(0)
         private set
 
-    private val bitmapCache = LinkedHashMap<String, ImageBitmap?>(16, 0.75f, true)
+    private val bitmapCache = LinkedHashMap<String, ImageBitmap?>(20, 0.75f, true)
 
     fun getCachedCardBitmap(context: Context, cardId: String): ImageBitmap? {
         synchronized(bitmapCache) {
@@ -126,7 +129,7 @@ object LauncherStore {
         }
         val decoded = loadCustomCardBitmap(context, cardId)
         synchronized(bitmapCache) {
-            if (bitmapCache.size >= 24) {
+            if (bitmapCache.size >= 28) {
                 val oldestKey = bitmapCache.entries.firstOrNull()?.key
                 if (oldestKey != null) bitmapCache.remove(oldestKey)
             }
@@ -155,15 +158,20 @@ object LauncherStore {
             defaults
         }
 
-        companionCard = prefs.getString(KEY_COMPANION_CARD_JSON, null)
-            ?.let(::parseCompanionCardJson)
-            ?: CompanionQuickCard()
-
-        weatherLocation = prefs.getString(KEY_WEATHER_LOCATION_JSON, null)
-            ?.let(::parseWeatherLocationJson)
-
-        weatherSnapshot = prefs.getString(KEY_WEATHER_SNAPSHOT_JSON, null)
-            ?.let(::parseWeatherSnapshotJson)
+        val rawSlots = prefs.getString(KEY_COMPANION_SLOTS_JSON, null)
+        companionSlots = if (rawSlots != null) {
+            parseCompanionSlotsJson(rawSlots)
+        } else {
+            // Migrate legacy single companion card into slot 0
+            val legacySlot0 = prefs.getString(KEY_LEGACY_COMPANION_CARD_JSON, null)
+                ?.let(::parseSingleCompanionCardJson)
+                ?: CompanionQuickCard()
+            val migrated = List(COMPANION_SLOT_COUNT) { idx ->
+                if (idx == 0) legacySlot0 else CompanionQuickCard()
+            }
+            persistCompanionSlots(appCtx, migrated)
+            migrated
+        }
 
         sfxEnabled = prefs.getBoolean(KEY_SFX_ENABLED, true)
         snowBgmEnabled = prefs.getBoolean(KEY_SNOW_BGM_ENABLED, true)
@@ -272,71 +280,38 @@ object LauncherStore {
         persistCards(appCtx, mutable)
     }
 
-    fun updateCompanionCard(
+    fun updateCompanionSlot(
         context: Context,
+        slotIndex: Int,
         title: String,
         packageName: String?,
         newImageUri: Uri? = null,
         clearCustomImage: Boolean = false
     ) {
+        if (slotIndex !in 0 until COMPANION_SLOT_COUNT) return
         val appCtx = context.applicationContext
         ensureInitialized(appCtx)
+        val artId = companionSlotArtworkId(slotIndex)
         if (clearCustomImage) {
-            clearCustomCardImage(appCtx, COMPANION_CARD_ARTWORK_ID)
-            invalidateBitmapCache(COMPANION_CARD_ARTWORK_ID)
+            clearCustomCardImage(appCtx, artId)
+            invalidateBitmapCache(artId)
             artworkVersion++
         }
         if (newImageUri != null) {
-            if (saveCustomCardImage(appCtx, COMPANION_CARD_ARTWORK_ID, newImageUri)) {
-                invalidateBitmapCache(COMPANION_CARD_ARTWORK_ID)
+            if (saveCustomCardImage(appCtx, artId, newImageUri)) {
+                invalidateBitmapCache(artId)
                 artworkVersion++
             }
         }
-        val updated = CompanionQuickCard(
+        val updatedItem = CompanionQuickCard(
             title = title.trim(),
             packageName = packageName?.takeIf { it.isNotBlank() }
         )
-        companionCard = updated
-        val obj = JSONObject().apply {
-            put("title", updated.title)
-            if (updated.packageName != null) put("packageName", updated.packageName)
+        val updatedList = companionSlots.mapIndexed { idx, old ->
+            if (idx == slotIndex) updatedItem else old
         }
-        appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_COMPANION_CARD_JSON, obj.toString())
-            .apply()
-    }
-
-    fun saveWeatherLocation(context: Context, location: WeatherLocation) {
-        val appCtx = context.applicationContext
-        ensureInitialized(appCtx)
-        weatherLocation = location
-        val obj = JSONObject().apply {
-            put("query", location.query)
-            put("displayName", location.displayName)
-            put("latitude", location.latitude)
-            put("longitude", location.longitude)
-        }
-        appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_WEATHER_LOCATION_JSON, obj.toString())
-            .apply()
-    }
-
-    fun saveWeatherSnapshot(context: Context, snapshot: WeatherSnapshot) {
-        val appCtx = context.applicationContext
-        ensureInitialized(appCtx)
-        weatherSnapshot = snapshot
-        val obj = JSONObject().apply {
-            put("cityName", snapshot.cityName)
-            put("tempC", snapshot.tempC)
-            put("weatherCode", snapshot.weatherCode)
-            put("updatedAtMillis", snapshot.updatedAtMillis)
-        }
-        appCtx.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_WEATHER_SNAPSHOT_JSON, obj.toString())
-            .apply()
+        companionSlots = updatedList
+        persistCompanionSlots(appCtx, updatedList)
     }
 
     fun setSfxEnabled(context: Context, enabled: Boolean) {
@@ -431,6 +406,21 @@ object LauncherStore {
             .apply()
     }
 
+    private fun persistCompanionSlots(context: Context, slots: List<CompanionQuickCard>) {
+        val array = JSONArray()
+        slots.forEach { slot ->
+            val obj = JSONObject().apply {
+                put("title", slot.title)
+                if (slot.packageName != null) put("packageName", slot.packageName)
+            }
+            array.put(obj)
+        }
+        context.getSharedPreferences(STORE_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_COMPANION_SLOTS_JSON, array.toString())
+            .apply()
+    }
+
     private fun parseCardsJson(raw: String): List<LauncherCard> {
         return runCatching {
             val array = JSONArray(raw)
@@ -471,7 +461,27 @@ object LauncherStore {
         }.getOrDefault(emptyList())
     }
 
-    private fun parseCompanionCardJson(raw: String): CompanionQuickCard {
+    private fun parseCompanionSlotsJson(raw: String): List<CompanionQuickCard> {
+        return runCatching {
+            val array = JSONArray(raw)
+            List(COMPANION_SLOT_COUNT) { idx ->
+                if (idx < array.length()) {
+                    val obj = array.getJSONObject(idx)
+                    val title = obj.optString("title", "")
+                    val pkg = if (obj.has("packageName") && !obj.isNull("packageName")) {
+                        obj.optString("packageName").takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    CompanionQuickCard(title = title, packageName = pkg)
+                } else {
+                    CompanionQuickCard()
+                }
+            }
+        }.getOrDefault(List(COMPANION_SLOT_COUNT) { CompanionQuickCard() })
+    }
+
+    private fun parseSingleCompanionCardJson(raw: String): CompanionQuickCard {
         return runCatching {
             val obj = JSONObject(raw)
             val title = obj.optString("title", "")
@@ -482,32 +492,5 @@ object LauncherStore {
             }
             CompanionQuickCard(title = title, packageName = pkg)
         }.getOrDefault(CompanionQuickCard())
-    }
-
-    private fun parseWeatherLocationJson(raw: String): WeatherLocation? {
-        return runCatching {
-            val obj = JSONObject(raw)
-            val query = obj.optString("query").takeIf { it.isNotBlank() } ?: return null
-            val displayName = obj.optString("displayName").ifBlank { query }
-            val lat = obj.getDouble("latitude")
-            val lon = obj.getDouble("longitude")
-            WeatherLocation(query = query, displayName = displayName, latitude = lat, longitude = lon)
-        }.getOrNull()
-    }
-
-    private fun parseWeatherSnapshotJson(raw: String): WeatherSnapshot? {
-        return runCatching {
-            val obj = JSONObject(raw)
-            val cityName = obj.optString("cityName").takeIf { it.isNotBlank() } ?: return null
-            val tempC = obj.getInt("tempC")
-            val weatherCode = obj.optInt("weatherCode", 0)
-            val updatedAt = obj.optLong("updatedAtMillis", 0L)
-            WeatherSnapshot(
-                cityName = cityName,
-                tempC = tempC,
-                weatherCode = weatherCode,
-                updatedAtMillis = updatedAt
-            )
-        }.getOrNull()
     }
 }

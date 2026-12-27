@@ -1,0 +1,62 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Twilight night-blue sky backdrop -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="108"
+                android:startX="54"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#FF0D1424" android:offset="0.0" />
+                <item android:color="#FF162540" android:offset="0.58" />
+                <item android:color="#FF223A61" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft ambient moonlit glow in the center -->
+    <path android:pathData="M54,48 m-38,0 a38,38 0 1,0 76,0 a38,38 0 1,0 -76,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="48"
+                android:gradientRadius="38"
+                android:type="radial">
+                <item android:color="#307DD3FC" android:offset="0.0" />
+                <item android:color="#007DD3FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle falling snow dots -->
+    <path
+        android:fillColor="#AAFFFFFF"
+        android:pathData="M24,23 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" />
+    <path
+        android:fillColor="#88FFFFFF"
+        android:pathData="M84,26 m-1.2,0 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0" />
+    <path
+        android:fillColor="#CCFFFFFF"
+        android:pathData="M20,48 m-1.0,0 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0" />
+    <path
+        android:fillColor="#99FFFFFF"
+        android:pathData="M88,52 m-1.5,0 a1.5,1.5 0 1,0 3.0,0 a1.5,1.5 0 1,0 -3.0,0" />
+    <path
+        android:fillColor="#AAFFFFFF"
+        android:pathData="M74,18 m-1.1,0 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0" />
+
+    <!-- Dual-color snow waves at the bottom -->
+    <path
+        android:fillColor="#999EC5F2"
+        android:pathData="M0,82 Q27,74 54,82 T108,80 L108,108 L0,108 Z" />
+    <path
+        android:fillColor="#F0F5FAFF"
+        android:pathData="M0,88 Q28,95 58,86 T108,90 L108,108 L0,108 Z" />
+</vector>

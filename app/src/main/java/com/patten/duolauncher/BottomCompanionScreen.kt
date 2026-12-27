@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -78,22 +77,22 @@ private val AccentAmber = Color(0xFFFFD166)
 private val AccentLavender = Color(0xFFB39DDB)
 private val DangerRed = Color(0xFFE05A64)
 
-private const val WEATHER_REFRESH_INTERVAL_MS = 30L * 60L * 1000L
+private val COMPANION_SLOT_NAMES = listOf("右侧大卡", "快捷 1", "快捷 2", "快捷 3")
 
 private enum class SettingsTab(val label: String) {
     MAIN_CARDS("主屏卡片"),
-    COMPANION_CARD("副屏卡片"),
-    GENERAL_WEATHER("天气与系统")
+    COMPANION_CARDS("副屏卡片"),
+    SOUND_SYSTEM("声音与系统")
 }
 
 private enum class ImagePickTarget {
     MAIN_CARD_DRAFT,
-    COMPANION_CARD_DRAFT
+    COMPANION_SLOT_DRAFT
 }
 
 private enum class AppPickTarget {
     MAIN_CARD_DRAFT,
-    COMPANION_CARD_DRAFT
+    COMPANION_SLOT_DRAFT
 }
 
 private data class MainCardDraft(
@@ -107,7 +106,8 @@ private data class MainCardDraft(
     val clearExistingCustomImage: Boolean = false
 )
 
-private data class CompanionCardDraft(
+private data class CompanionSlotDraft(
+    val slotIndex: Int,
     val title: String,
     val packageName: String?,
     val pendingImageUri: Uri? = null,
@@ -133,21 +133,21 @@ fun BottomCompanionRoot(
     onLaunchOnBottomScreen: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         LauncherStore.ensureInitialized(context)
     }
 
-    // Navigation state: Dashboard (default) -> Settings Hub -> Sub-editors
     var inSettings by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(SettingsTab.MAIN_CARDS) }
     var mainCardDraft by remember { mutableStateOf<MainCardDraft?>(null) }
-    var companionDraft by remember {
+    var companionSlotDraft by remember {
+        val slot0 = LauncherStore.companionSlots.getOrElse(0) { CompanionQuickCard() }
         mutableStateOf(
-            CompanionCardDraft(
-                title = LauncherStore.companionCard.title,
-                packageName = LauncherStore.companionCard.packageName
+            CompanionSlotDraft(
+                slotIndex = 0,
+                title = slot0.title,
+                packageName = slot0.packageName
             )
         )
     }
@@ -155,52 +155,16 @@ fun BottomCompanionRoot(
     var pendingImageTarget by remember { mutableStateOf<ImagePickTarget?>(null) }
     var pendingDeleteCard by remember { mutableStateOf<LauncherCard?>(null) }
 
-    // Weather loading/error state shared between dashboard and settings
-    var weatherLoading by remember { mutableStateOf(false) }
-    var weatherError by remember { mutableStateOf<String?>(null) }
-
-    val refreshWeather: (Boolean) -> Unit = { showToast ->
-        val location = LauncherStore.weatherLocation
-        if (location != null && !weatherLoading) {
-            scope.launch {
-                weatherLoading = true
-                weatherError = null
-                val result = runCatching {
-                    withContext(Dispatchers.IO) { WeatherService.fetchCurrentWeather(location) }
-                }
-                result.onSuccess { snap ->
-                    LauncherStore.saveWeatherSnapshot(context, snap)
-                    if (showToast) {
-                        Toast.makeText(context, "${snap.cityName} ${snap.tempC}°C ${snap.conditionLabel()}", Toast.LENGTH_SHORT).show()
-                    }
-                }.onFailure {
-                    weatherError = "获取失败"
-                    if (showToast) {
-                        Toast.makeText(context, "天气获取失败，请检查网络", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                weatherLoading = false
-            }
-        }
-    }
-
-    // Auto-refresh weather on startup & every 30 minutes if a city has been configured
-    LaunchedEffect(LauncherStore.weatherLocation) {
-        val loc = LauncherStore.weatherLocation ?: return@LaunchedEffect
-        while (true) {
-            val cached = LauncherStore.weatherSnapshot
-            val needsFetch = cached == null ||
-                cached.cityName != loc.displayName ||
-                (System.currentTimeMillis() - cached.updatedAtMillis) >= WEATHER_REFRESH_INTERVAL_MS
-            if (needsFetch) {
-                refreshWeather(false)
-            }
-            delay(5L * 60L * 1000L)
-        }
-    }
-
-    // Live device metrics (battery, RAM, storage, display count, default home)
     val deviceMetrics = rememberDeviceMetrics(context)
+
+    val loadCompanionSlotDraft: (Int) -> Unit = { slotIndex ->
+        val slot = LauncherStore.companionSlots.getOrElse(slotIndex) { CompanionQuickCard() }
+        companionSlotDraft = CompanionSlotDraft(
+            slotIndex = slotIndex,
+            title = slot.title,
+            packageName = slot.packageName
+        )
+    }
 
     val onImageSelected: (Uri?) -> Unit = { uri ->
         val target = pendingImageTarget
@@ -213,8 +177,8 @@ fun BottomCompanionRoot(
                         clearExistingCustomImage = false
                     )
                 }
-                ImagePickTarget.COMPANION_CARD_DRAFT -> {
-                    companionDraft = companionDraft.copy(
+                ImagePickTarget.COMPANION_SLOT_DRAFT -> {
+                    companionSlotDraft = companionSlotDraft.copy(
                         pendingImageUri = uri,
                         clearExistingCustomImage = false
                     )
@@ -242,11 +206,8 @@ fun BottomCompanionRoot(
         }
     }
 
-    val openSettingsAt: (SettingsTab) -> Unit = { tab ->
-        companionDraft = CompanionCardDraft(
-            title = LauncherStore.companionCard.title,
-            packageName = LauncherStore.companionCard.packageName
-        )
+    val openSettingsAt: (SettingsTab, Int?) -> Unit = { tab, companionSlotIdx ->
+        loadCompanionSlotDraft(companionSlotIdx ?: 0)
         mainCardDraft = null
         appPickTarget = null
         activeTab = tab
@@ -265,24 +226,20 @@ fun BottomCompanionRoot(
             !inSettings -> {
                 BottomDashboardScreen(
                     metrics = deviceMetrics,
-                    companionCard = LauncherStore.companionCard,
+                    companionSlots = LauncherStore.companionSlots,
                     artworkVersion = LauncherStore.artworkVersion,
-                    weatherLocation = LauncherStore.weatherLocation,
-                    weatherSnapshot = LauncherStore.weatherSnapshot,
-                    weatherLoading = weatherLoading,
-                    weatherError = weatherError,
-                    onRefreshWeather = { refreshWeather(true) },
-                    onOpenWeatherSettings = { openSettingsAt(SettingsTab.GENERAL_WEATHER) },
-                    onClickCompanionCard = {
-                        val pkg = LauncherStore.companionCard.packageName
+                    onClickCompanionSlot = { slotIndex ->
+                        val slot = LauncherStore.companionSlots.getOrElse(slotIndex) { CompanionQuickCard() }
+                        val pkg = slot.packageName
                         if (pkg.isNullOrBlank()) {
-                            Toast.makeText(context, "请先设置副屏自定义卡片", Toast.LENGTH_SHORT).show()
-                            openSettingsAt(SettingsTab.COMPANION_CARD)
+                            val name = COMPANION_SLOT_NAMES.getOrElse(slotIndex) { "快捷卡片" }
+                            Toast.makeText(context, "请先设置「$name」", Toast.LENGTH_SHORT).show()
+                            openSettingsAt(SettingsTab.COMPANION_CARDS, slotIndex)
                         } else {
                             onLaunchOnBottomScreen(pkg)
                         }
                     },
-                    onOpenSettings = { openSettingsAt(SettingsTab.MAIN_CARDS) }
+                    onOpenSettings = { openSettingsAt(SettingsTab.MAIN_CARDS, 0) }
                 )
             }
 
@@ -296,7 +253,7 @@ fun BottomCompanionRoot(
                 val curPkg = if (target == AppPickTarget.MAIN_CARD_DRAFT) {
                     mainCardDraft?.packageName
                 } else {
-                    companionDraft.packageName
+                    companionSlotDraft.packageName
                 }
                 AppLinkPickerScreen(
                     allowAllApps = target == AppPickTarget.MAIN_CARD_DRAFT,
@@ -326,9 +283,9 @@ fun BottomCompanionRoot(
                                     )
                                 }
                             }
-                            AppPickTarget.COMPANION_CARD_DRAFT -> {
-                                companionDraft = companionDraft.copy(
-                                    title = companionDraft.title.ifBlank { app.label },
+                            AppPickTarget.COMPANION_SLOT_DRAFT -> {
+                                companionSlotDraft = companionSlotDraft.copy(
+                                    title = companionSlotDraft.title.ifBlank { app.label },
                                     packageName = app.packageName
                                 )
                             }
@@ -343,8 +300,8 @@ fun BottomCompanionRoot(
                                     packageName = null
                                 )
                             }
-                            AppPickTarget.COMPANION_CARD_DRAFT -> {
-                                companionDraft = companionDraft.copy(packageName = null)
+                            AppPickTarget.COMPANION_SLOT_DRAFT -> {
+                                companionSlotDraft = companionSlotDraft.copy(packageName = null)
                             }
                         }
                         appPickTarget = null
@@ -428,51 +385,23 @@ fun BottomCompanionRoot(
                     onMoveMainCardUp = { card -> LauncherStore.moveCard(context, card.id, -1) },
                     onMoveMainCardDown = { card -> LauncherStore.moveCard(context, card.id, +1) },
                     onRequestDeleteMainCard = { card -> pendingDeleteCard = card },
-                    companionDraft = companionDraft,
-                    onCompanionDraftChange = { companionDraft = it },
-                    onPickCompanionImage = { requestImagePick(ImagePickTarget.COMPANION_CARD_DRAFT) },
-                    onPickCompanionApp = { appPickTarget = AppPickTarget.COMPANION_CARD_DRAFT },
-                    onSaveCompanionCard = { draftToSave ->
-                        LauncherStore.updateCompanionCard(
+                    companionSlotDraft = companionSlotDraft,
+                    onSelectCompanionSlot = { idx -> loadCompanionSlotDraft(idx) },
+                    onCompanionDraftChange = { companionSlotDraft = it },
+                    onPickCompanionImage = { requestImagePick(ImagePickTarget.COMPANION_SLOT_DRAFT) },
+                    onPickCompanionApp = { appPickTarget = AppPickTarget.COMPANION_SLOT_DRAFT },
+                    onSaveCompanionSlot = { draftToSave ->
+                        LauncherStore.updateCompanionSlot(
                             context = context,
+                            slotIndex = draftToSave.slotIndex,
                             title = draftToSave.title,
                             packageName = draftToSave.packageName,
                             newImageUri = draftToSave.pendingImageUri,
                             clearCustomImage = draftToSave.clearExistingCustomImage
                         )
-                        companionDraft = CompanionCardDraft(
-                            title = LauncherStore.companionCard.title,
-                            packageName = LauncherStore.companionCard.packageName
-                        )
-                        Toast.makeText(context, "已保存副屏自定义卡片", Toast.LENGTH_SHORT).show()
-                    },
-                    weatherLocation = LauncherStore.weatherLocation,
-                    weatherSnapshot = LauncherStore.weatherSnapshot,
-                    weatherLoading = weatherLoading,
-                    onSaveCityAndRefresh = { cityInput, onResult ->
-                        scope.launch {
-                            weatherLoading = true
-                            weatherError = null
-                            val outcome = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    val loc = WeatherService.geocodeCity(cityInput)
-                                        ?: throw IllegalArgumentException("未找到该城市，请尝试输入完整城市名（如：上海 / Beijing）")
-                                    val snap = WeatherService.fetchCurrentWeather(loc)
-                                    loc to snap
-                                }
-                            }
-                            weatherLoading = false
-                            outcome.onSuccess { (loc, snap) ->
-                                LauncherStore.saveWeatherLocation(context, loc)
-                                LauncherStore.saveWeatherSnapshot(context, snap)
-                                onResult(true, "已更新：${snap.cityName} ${snap.tempC}°C ${snap.conditionLabel()}")
-                            }.onFailure { err ->
-                                val msg = if (err is IllegalArgumentException) err.message ?: "未找到该城市"
-                                else "网络连接失败，请稍后重试"
-                                weatherError = "获取失败"
-                                onResult(false, msg)
-                            }
-                        }
+                        loadCompanionSlotDraft(draftToSave.slotIndex)
+                        val slotName = COMPANION_SLOT_NAMES.getOrElse(draftToSave.slotIndex) { "快捷卡片" }
+                        Toast.makeText(context, "已保存「$slotName」", Toast.LENGTH_SHORT).show()
                     },
                     isDefaultHome = deviceMetrics.isDefaultHome,
                     onOpenDefaultLauncherPicker = onOpenDefaultLauncherPicker,
@@ -624,18 +553,11 @@ private fun rememberDeviceMetrics(context: Context): DeviceMetrics {
 @Composable
 private fun BottomDashboardScreen(
     metrics: DeviceMetrics,
-    companionCard: CompanionQuickCard,
+    companionSlots: List<CompanionQuickCard>,
     artworkVersion: Int,
-    weatherLocation: WeatherLocation?,
-    weatherSnapshot: WeatherSnapshot?,
-    weatherLoading: Boolean,
-    weatherError: String?,
-    onRefreshWeather: () -> Unit,
-    onOpenWeatherSettings: () -> Unit,
-    onClickCompanionCard: () -> Unit,
+    onClickCompanionSlot: (Int) -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val context = LocalContext.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(Unit) {
@@ -663,184 +585,99 @@ private fun BottomDashboardScreen(
         "${dateFormat.format(Date(nowMillis))} · $week"
     }
 
-    val companionBitmap = remember(artworkVersion) {
-        LauncherStore.getCachedCardBitmap(context, COMPANION_CARD_ARTWORK_ID)
-    }
-    val companionResolvedLabel = remember(companionCard.title, companionCard.packageName) {
-        when {
-            companionCard.title.isNotBlank() -> companionCard.title
-            !companionCard.packageName.isNullOrBlank() -> resolveAppLabel(context, companionCard.packageName) ?: companionCard.packageName
-            else -> "自定义卡片"
-        }
-    }
-
     Row(
         modifier = Modifier
             .fillMaxSize()
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Left Column: Date/Time/Weather Hero + Device Status Tiles
+        // Left Column: Compact Clock Card + 3 Quick Custom Cards + 3 Liquid Status Tiles
         Column(
             modifier = Modifier
-                .weight(1.28f)
+                .weight(1.32f)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Hero Card: Time, Date, Weather with Dynamic Weather-Reactive Backdrop
-            val heroShape = RoundedCornerShape(20.dp)
+            // 1. Compact Date & Time Card (weather removed)
+            val clockShape = RoundedCornerShape(18.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1.20f)
-                    .clip(heroShape)
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), heroShape)
+                    .weight(0.54f)
+                    .clip(clockShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.13f), clockShape)
             ) {
-                WeatherDynamicBackdrop(weatherCode = weatherSnapshot?.weatherCode)
+                ClockAuroraBackdrop()
 
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Time & Date Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Text(
-                            text = timeText,
-                            color = Color.White,
-                            fontSize = 44.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        )
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = dateText,
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (metrics.displayCount > 1) AccentMint else AccentAmber)
-                                )
-                                Text(
-                                    text = if (metrics.displayCount > 1) "双屏在线" else "单屏模式",
-                                    color = Color.White.copy(alpha = 0.62f),
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(Color.White.copy(alpha = 0.12f))
+                    Text(
+                        text = timeText,
+                        color = Color.White,
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
                     )
-
-                    // Weather Strip
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0x38080D18))
-                            .clickable {
-                                if (weatherLocation == null) onOpenWeatherSettings()
-                                else onRefreshWeather()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        when {
-                            weatherLocation == null -> {
-                                Text(
-                                    text = "🌤️ 未设置天气城市",
-                                    color = Color.White.copy(alpha = 0.82f),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "去设置 →",
-                                    color = AccentSky,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            weatherSnapshot != null -> {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = weatherSnapshot.conditionEmoji(),
-                                        fontSize = 20.sp
-                                    )
-                                    Text(
-                                        text = "${weatherSnapshot.tempC}°C",
-                                        color = Color.White,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${weatherSnapshot.conditionLabel()} · ${weatherSnapshot.cityName}",
-                                        color = Color.White.copy(alpha = 0.84f),
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    text = if (weatherLoading) "更新中..." else "刷新",
-                                    color = AccentSky.copy(alpha = 0.95f),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            weatherLoading -> {
-                                Text(
-                                    text = "⏳ 正在获取 ${weatherLocation.displayName} 天气...",
-                                    color = Color.White.copy(alpha = 0.80f),
-                                    fontSize = 13.sp
-                                )
-                            }
-                            else -> {
-                                Text(
-                                    text = "⚠️ ${weatherLocation.displayName} ${weatherError ?: "天气暂无数据"}",
-                                    color = AccentAmber,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = "重试",
-                                    color = AccentSky,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = dateText,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (metrics.displayCount > 1) AccentMint else AccentAmber)
+                            )
+                            Text(
+                                text = if (metrics.displayCount > 1) "双屏在线" else "单屏模式",
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 11.sp
+                            )
                         }
                     }
                 }
             }
 
-            // Bottom Row: Liquid-Filled Percentage Tiles (Battery / RAM / Storage)
+            // 2. Three Customizable Quick Cards directly below the Date & Time card
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.80f),
+                    .weight(0.76f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (slotIndex in 1..3) {
+                    val slot = companionSlots.getOrElse(slotIndex) { CompanionQuickCard() }
+                    CompanionQuickCardTile(
+                        slotIndex = slotIndex,
+                        card = slot,
+                        artworkVersion = artworkVersion,
+                        compact = true,
+                        onClick = { onClickCompanionSlot(slotIndex) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+
+            // 3. Liquid-Filled Percentage Tiles (Battery / RAM / Storage)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.70f),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val batteryFraction = if (metrics.batteryPct >= 0) metrics.batteryPct / 100f else 0f
@@ -889,104 +726,24 @@ private fun BottomDashboardScreen(
             }
         }
 
-        // Right Column: Custom Quick Card (launches on bottom screen) + Settings Entry
+        // Right Column: Primary Large Custom Card (slot 0) + Settings Entry
         Column(
             modifier = Modifier
-                .weight(0.78f)
+                .weight(0.74f)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Custom Companion Card
-            val cardShape = RoundedCornerShape(20.dp)
-            Box(
+            val slot0 = companionSlots.getOrElse(0) { CompanionQuickCard() }
+            CompanionQuickCardTile(
+                slotIndex = 0,
+                card = slot0,
+                artworkVersion = artworkVersion,
+                compact = false,
+                onClick = { onClickCompanionSlot(0) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1.42f)
-                    .clip(cardShape)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF1F2D46), Color(0xFF111827))
-                        )
-                    )
-                    .border(
-                        width = 1.2.dp,
-                        color = if (companionCard.packageName != null) AccentSky.copy(alpha = 0.48f)
-                        else Color.White.copy(alpha = 0.14f),
-                        shape = cardShape
-                    )
-                    .clickable { onClickCompanionCard() }
-            ) {
-                if (companionBitmap != null) {
-                    Image(
-                        bitmap = companionBitmap,
-                        contentDescription = companionResolvedLabel,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(bottom = 22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(AccentSky.copy(alpha = 0.18f))
-                                .border(1.dp, AccentSky.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (companionCard.packageName != null) {
-                                    companionResolvedLabel.take(2).uppercase()
-                                } else {
-                                    "+"
-                                },
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        if (companionCard.packageName == null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "点此设置副屏卡片",
-                                color = Color.White.copy(alpha = 0.62f),
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-
-                // Subtle bottom gradient + label
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.45f)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color(0xD9070B14))
-                            )
-                        )
-                )
-
-                Text(
-                    text = companionResolvedLabel,
-                    color = Color.White.copy(alpha = 0.95f),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                )
-            }
+            )
 
             // Dedicated Settings Entry Button
             Row(
@@ -1011,7 +768,7 @@ private fun BottomDashboardScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "卡片 · 天气 · 系统",
+                        text = "卡片 · 声音 · 系统",
                         color = Color.White.copy(alpha = 0.56f),
                         fontSize = 11.sp
                     )
@@ -1022,51 +779,114 @@ private fun BottomDashboardScreen(
 }
 
 @Composable
-private fun DashboardMetricTile(
-    label: String,
-    value: String,
-    sub: String,
-    accent: Color,
+private fun CompanionQuickCardTile(
+    slotIndex: Int,
+    card: CompanionQuickCard,
+    artworkVersion: Int,
+    compact: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(SurfaceCardBg)
-            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-            )
-            Text(
-                text = label,
-                color = accent,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+    val context = LocalContext.current
+    val artId = remember(slotIndex) { companionSlotArtworkId(slotIndex) }
+    val bitmap = remember(artId, artworkVersion) {
+        LauncherStore.getCachedCardBitmap(context, artId)
+    }
+    val defaultName = COMPANION_SLOT_NAMES.getOrElse(slotIndex) { "快捷卡片" }
+    val resolvedLabel = remember(card.title, card.packageName, defaultName) {
+        when {
+            card.title.isNotBlank() -> card.title
+            !card.packageName.isNullOrBlank() -> resolveAppLabel(context, card.packageName) ?: card.packageName
+            else -> defaultName
         }
+    }
+
+    val shape = RoundedCornerShape(if (compact) 16.dp else 20.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF1E2B43), Color(0xFF111827))
+                )
+            )
+            .border(
+                width = 1.2.dp,
+                color = if (card.packageName != null) AccentSky.copy(alpha = 0.45f)
+                else Color.White.copy(alpha = 0.13f),
+                shape = shape
+            )
+            .clickable { onClick() }
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = resolvedLabel,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = if (compact) 16.dp else 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (compact) 34.dp else 48.dp)
+                        .clip(CircleShape)
+                        .background(AccentSky.copy(alpha = 0.18f))
+                        .border(1.dp, AccentSky.copy(alpha = 0.42f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (card.packageName != null) {
+                            resolvedLabel.take(2).uppercase()
+                        } else {
+                            "+"
+                        },
+                        color = Color.White,
+                        fontSize = if (compact) 14.sp else 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (!compact && card.packageName == null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "点此设置副屏卡片",
+                        color = Color.White.copy(alpha = 0.60f),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        // Bottom subtle dark gradient scrim + label
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(if (compact) 0.50f else 0.44f)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color(0xD9070B14))
+                    )
+                )
+        )
+
         Text(
-            text = value,
-            color = Color.White,
-            fontSize = 15.sp,
+            text = resolvedLabel,
+            color = Color.White.copy(alpha = 0.94f),
+            fontSize = if (compact) 11.sp else 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = sub,
-            color = Color.White.copy(alpha = 0.48f),
-            fontSize = 10.sp,
-            maxLines = 1
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 7.dp else 10.dp)
         )
     }
 }
@@ -1122,15 +942,12 @@ private fun SettingsHubScreen(
     onMoveMainCardUp: (LauncherCard) -> Unit,
     onMoveMainCardDown: (LauncherCard) -> Unit,
     onRequestDeleteMainCard: (LauncherCard) -> Unit,
-    companionDraft: CompanionCardDraft,
-    onCompanionDraftChange: (CompanionCardDraft) -> Unit,
+    companionSlotDraft: CompanionSlotDraft,
+    onSelectCompanionSlot: (Int) -> Unit,
+    onCompanionDraftChange: (CompanionSlotDraft) -> Unit,
     onPickCompanionImage: () -> Unit,
     onPickCompanionApp: () -> Unit,
-    onSaveCompanionCard: (CompanionCardDraft) -> Unit,
-    weatherLocation: WeatherLocation?,
-    weatherSnapshot: WeatherSnapshot?,
-    weatherLoading: Boolean,
-    onSaveCityAndRefresh: (String, (Boolean, String) -> Unit) -> Unit,
+    onSaveCompanionSlot: (CompanionSlotDraft) -> Unit,
     isDefaultHome: Boolean,
     onOpenDefaultLauncherPicker: () -> Unit,
     sfxEnabled: Boolean,
@@ -1201,23 +1018,20 @@ private fun SettingsHubScreen(
                 )
             }
 
-            SettingsTab.COMPANION_CARD -> {
-                CompanionCardSettingsSection(
-                    draft = companionDraft,
+            SettingsTab.COMPANION_CARDS -> {
+                CompanionSlotsSettingsSection(
+                    draft = companionSlotDraft,
                     artworkVersion = artworkVersion,
+                    onSelectSlot = onSelectCompanionSlot,
                     onDraftChange = onCompanionDraftChange,
                     onPickImage = onPickCompanionImage,
                     onPickApp = onPickCompanionApp,
-                    onSave = { onSaveCompanionCard(companionDraft) }
+                    onSave = { onSaveCompanionSlot(companionSlotDraft) }
                 )
             }
 
-            SettingsTab.GENERAL_WEATHER -> {
-                WeatherAndSystemSection(
-                    weatherLocation = weatherLocation,
-                    weatherSnapshot = weatherSnapshot,
-                    weatherLoading = weatherLoading,
-                    onSaveCityAndRefresh = onSaveCityAndRefresh,
+            SettingsTab.SOUND_SYSTEM -> {
+                SoundAndSystemSection(
                     isDefaultHome = isDefaultHome,
                     onOpenDefaultLauncherPicker = onOpenDefaultLauncherPicker,
                     sfxEnabled = sfxEnabled,
@@ -1417,15 +1231,17 @@ private fun MainCardManagementSection(
 }
 
 @Composable
-private fun CompanionCardSettingsSection(
-    draft: CompanionCardDraft,
+private fun CompanionSlotsSettingsSection(
+    draft: CompanionSlotDraft,
     artworkVersion: Int,
-    onDraftChange: (CompanionCardDraft) -> Unit,
+    onSelectSlot: (Int) -> Unit,
+    onDraftChange: (CompanionSlotDraft) -> Unit,
     onPickImage: () -> Unit,
     onPickApp: () -> Unit,
     onSave: () -> Unit
 ) {
     val context = LocalContext.current
+    val artId = remember(draft.slotIndex) { companionSlotArtworkId(draft.slotIndex) }
 
     DisposableEffect(Unit) {
         onDispose { LauncherControlBridge.isBottomTextInputFocused = false }
@@ -1438,18 +1254,19 @@ private fun CompanionCardSettingsSection(
     }
     val pendingBitmap = pendingBitmapState.value
 
-    val existingBitmap = remember(artworkVersion, draft.clearExistingCustomImage) {
-        if (!draft.clearExistingCustomImage) LauncherStore.getCachedCardBitmap(context, COMPANION_CARD_ARTWORK_ID)
+    val existingBitmap = remember(artId, artworkVersion, draft.clearExistingCustomImage) {
+        if (!draft.clearExistingCustomImage) LauncherStore.getCachedCardBitmap(context, artId)
         else null
     }
     val hasImage = draft.pendingImageUri != null ||
-        (!draft.clearExistingCustomImage && hasCustomCardImage(context, COMPANION_CARD_ARTWORK_ID))
+        (!draft.clearExistingCustomImage && hasCustomCardImage(context, artId))
 
     val appLabel = remember(draft.packageName) {
         val pkg = draft.packageName
         if (pkg.isNullOrBlank()) null else resolveAppLabel(context, pkg) ?: pkg
     }
-    val previewTitle = draft.title.ifBlank { appLabel ?: "副屏自定义卡片" }
+    val slotDisplayName = COMPANION_SLOT_NAMES.getOrElse(draft.slotIndex) { "快捷卡片" }
+    val previewTitle = draft.title.ifBlank { appLabel ?: slotDisplayName }
 
     Column(
         modifier = Modifier
@@ -1458,15 +1275,40 @@ private fun CompanionCardSettingsSection(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 4-Slot Selector Row + Save Button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text("副屏自定义卡片", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("展示在副屏看板右侧，点击后固定在副屏启动 App", color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                COMPANION_SLOT_NAMES.forEachIndexed { idx, name ->
+                    val isCurrent = idx == draft.slotIndex
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isCurrent) AccentSky.copy(alpha = 0.28f)
+                                else Color.White.copy(alpha = 0.07f)
+                            )
+                            .border(
+                                1.dp,
+                                if (isCurrent) AccentSky else Color.White.copy(alpha = 0.12f),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable { onSelectSlot(idx) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = name,
+                            color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
             }
+
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(9.dp))
@@ -1491,7 +1333,7 @@ private fun CompanionCardSettingsSection(
             val previewShape = RoundedCornerShape(14.dp)
             Box(
                 modifier = Modifier
-                    .size(width = 88.dp, height = 110.dp)
+                    .size(width = 88.dp, height = if (draft.slotIndex == 0) 110.dp else 88.dp)
                     .clip(previewShape)
                     .background(Brush.verticalGradient(listOf(Color(0xFF1F2D46), Color(0xFF101726))))
                     .border(1.2.dp, AccentSky.copy(alpha = 0.5f), previewShape)
@@ -1551,7 +1393,7 @@ private fun CompanionCardSettingsSection(
             Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text("1. 选择卡片图片", color = AccentSky, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("1. 选择「$slotDisplayName」图片", color = AccentSky, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = when {
@@ -1677,11 +1519,7 @@ private fun CompanionCardSettingsSection(
 }
 
 @Composable
-private fun WeatherAndSystemSection(
-    weatherLocation: WeatherLocation?,
-    weatherSnapshot: WeatherSnapshot?,
-    weatherLoading: Boolean,
-    onSaveCityAndRefresh: (String, (Boolean, String) -> Unit) -> Unit,
+private fun SoundAndSystemSection(
     isDefaultHome: Boolean,
     onOpenDefaultLauncherPicker: () -> Unit,
     sfxEnabled: Boolean,
@@ -1689,17 +1527,6 @@ private fun WeatherAndSystemSection(
     snowBgmEnabled: Boolean,
     onToggleSnowBgm: (Boolean) -> Unit
 ) {
-    val context = LocalContext.current
-    var cityInput by remember(weatherLocation?.query) {
-        mutableStateOf(weatherLocation?.query ?: "")
-    }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var statusSuccess by remember { mutableStateOf(true) }
-
-    DisposableEffect(Unit) {
-        onDispose { LauncherControlBridge.isBottomTextInputFocused = false }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1707,94 +1534,7 @@ private fun WeatherAndSystemSection(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Weather City Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(SurfaceCardBg)
-                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-                .padding(14.dp)
-        ) {
-            Text("天气城市设置", color = AccentSky, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (weatherSnapshot != null) {
-                    "当前：${weatherSnapshot.conditionEmoji()} ${weatherSnapshot.cityName} ${weatherSnapshot.tempC}°C ${weatherSnapshot.conditionLabel()}"
-                } else {
-                    "手动输入所在城市，副屏看板将自动显示实时天气"
-                },
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = cityInput,
-                    onValueChange = { cityInput = it },
-                    singleLine = true,
-                    placeholder = {
-                        Text("输入城市名（如：上海、北京、深圳）", color = Color.White.copy(alpha = 0.42f), fontSize = 13.sp)
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = AccentSky,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
-                        focusedContainerColor = Color(0xFF0E1524),
-                        unfocusedContainerColor = Color(0xFF0E1524),
-                        cursorColor = AccentSky
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { LauncherControlBridge.isBottomTextInputFocused = it.isFocused }
-                )
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (weatherLoading) AccentSky.copy(alpha = 0.4f) else AccentSky)
-                        .clickable(enabled = !weatherLoading) {
-                            val trimmed = cityInput.trim()
-                            if (trimmed.isEmpty()) {
-                                Toast.makeText(context, "请先输入城市名", Toast.LENGTH_SHORT).show()
-                            } else {
-                                statusMessage = "正在查询天气..."
-                                statusSuccess = true
-                                onSaveCityAndRefresh(trimmed) { ok, msg ->
-                                    statusSuccess = ok
-                                    statusMessage = msg
-                                }
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 14.dp)
-                ) {
-                    Text(
-                        text = if (weatherLoading) "查询中..." else "保存并刷新",
-                        color = Color(0xFF0A1220),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            if (statusMessage != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = statusMessage!!,
-                    color = if (statusSuccess) AccentMint else Color(0xFFFFB4BA),
-                    fontSize = 12.sp
-                )
-            }
-        }
-
-        // Audio & Snow Ambience Settings Card
+        // Audio & Lo-Fi BGM Settings Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1893,7 +1633,7 @@ private fun WeatherAndSystemSection(
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = if (isDefaultHome) "Duo Launcher 当前已是系统默认桌面" else "点按打开系统默认主屏幕设置",
+                    text = if (isDefaultHome) "Patten Launcher 当前已是系统默认桌面" else "点按打开系统默认主屏幕设置",
                     color = Color.White.copy(alpha = 0.72f),
                     fontSize = 12.sp
                 )
