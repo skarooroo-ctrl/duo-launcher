@@ -26,9 +26,15 @@ internal fun companionSlotArtworkId(slotIndex: Int): String = when (slotIndex) {
     else -> "companion_slot_$slotIndex"
 }
 
+enum class LaunchDisplayTarget {
+    BOTTOM,
+    MAIN
+}
+
 data class CompanionQuickCard(
     val title: String = "",
-    val packageName: String? = null
+    val packageName: String? = null,
+    val launchTarget: LaunchDisplayTarget = LaunchDisplayTarget.BOTTOM
 )
 
 /**
@@ -285,6 +291,7 @@ object LauncherStore {
         slotIndex: Int,
         title: String,
         packageName: String?,
+        launchTarget: LaunchDisplayTarget = LaunchDisplayTarget.BOTTOM,
         newImageUri: Uri? = null,
         clearCustomImage: Boolean = false
     ) {
@@ -305,7 +312,8 @@ object LauncherStore {
         }
         val updatedItem = CompanionQuickCard(
             title = title.trim(),
-            packageName = packageName?.takeIf { it.isNotBlank() }
+            packageName = packageName?.takeIf { it.isNotBlank() },
+            launchTarget = launchTarget
         )
         val updatedList = companionSlots.mapIndexed { idx, old ->
             if (idx == slotIndex) updatedItem else old
@@ -412,6 +420,7 @@ object LauncherStore {
             val obj = JSONObject().apply {
                 put("title", slot.title)
                 if (slot.packageName != null) put("packageName", slot.packageName)
+                put("launchTarget", slot.launchTarget.name)
             }
             array.put(obj)
         }
@@ -473,7 +482,10 @@ object LauncherStore {
                     } else {
                         null
                     }
-                    CompanionQuickCard(title = title, packageName = pkg)
+                    val target = runCatching {
+                        LaunchDisplayTarget.valueOf(obj.optString("launchTarget", LaunchDisplayTarget.BOTTOM.name))
+                    }.getOrDefault(LaunchDisplayTarget.BOTTOM)
+                    CompanionQuickCard(title = title, packageName = pkg, launchTarget = target)
                 } else {
                     CompanionQuickCard()
                 }

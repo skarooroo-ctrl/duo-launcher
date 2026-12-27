@@ -110,6 +110,7 @@ private data class CompanionSlotDraft(
     val slotIndex: Int,
     val title: String,
     val packageName: String?,
+    val launchTarget: LaunchDisplayTarget = LaunchDisplayTarget.BOTTOM,
     val pendingImageUri: Uri? = null,
     val clearExistingCustomImage: Boolean = false
 )
@@ -130,7 +131,7 @@ private data class DeviceMetrics(
 @Composable
 fun BottomCompanionRoot(
     onOpenDefaultLauncherPicker: () -> Unit,
-    onLaunchOnBottomScreen: (String) -> Unit
+    onLaunchCompanionApp: (String, LaunchDisplayTarget) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -147,7 +148,8 @@ fun BottomCompanionRoot(
             CompanionSlotDraft(
                 slotIndex = 0,
                 title = slot0.title,
-                packageName = slot0.packageName
+                packageName = slot0.packageName,
+                launchTarget = slot0.launchTarget
             )
         )
     }
@@ -162,7 +164,8 @@ fun BottomCompanionRoot(
         companionSlotDraft = CompanionSlotDraft(
             slotIndex = slotIndex,
             title = slot.title,
-            packageName = slot.packageName
+            packageName = slot.packageName,
+            launchTarget = slot.launchTarget
         )
     }
 
@@ -236,7 +239,7 @@ fun BottomCompanionRoot(
                             Toast.makeText(context, "请先设置「$name」", Toast.LENGTH_SHORT).show()
                             openSettingsAt(SettingsTab.COMPANION_CARDS, slotIndex)
                         } else {
-                            onLaunchOnBottomScreen(pkg)
+                            onLaunchCompanionApp(pkg, slot.launchTarget)
                         }
                     },
                     onOpenSettings = { openSettingsAt(SettingsTab.MAIN_CARDS, 0) }
@@ -396,6 +399,7 @@ fun BottomCompanionRoot(
                             slotIndex = draftToSave.slotIndex,
                             title = draftToSave.title,
                             packageName = draftToSave.packageName,
+                            launchTarget = draftToSave.launchTarget,
                             newImageUri = draftToSave.pendingImageUri,
                             clearCustomImage = draftToSave.clearExistingCustomImage
                         )
@@ -1485,7 +1489,7 @@ private fun CompanionSlotsSettingsSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("3. 选择链接 App（副屏启动）", color = AccentSky, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("3. 选择链接 App", color = AccentSky, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = appLabel ?: "未绑定 App",
@@ -1496,7 +1500,7 @@ private fun CompanionSlotsSettingsSection(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = draft.packageName ?: "点击右侧选择要在副屏打开的应用",
+                    text = draft.packageName ?: "点击右侧选择要打开的应用",
                     color = Color.White.copy(alpha = 0.56f),
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -1513,6 +1517,58 @@ private fun CompanionSlotsSettingsSection(
                     .padding(horizontal = 14.dp, vertical = 9.dp)
             ) {
                 Text("选择 App", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        // Launch Display Target Selector
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SurfaceCardBg)
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                .padding(14.dp)
+        ) {
+            Text("4. 默认打开屏幕", color = AccentSky, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val isBottom = draft.launchTarget == LaunchDisplayTarget.BOTTOM
+                val isMain = draft.launchTarget == LaunchDisplayTarget.MAIN
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isBottom) AccentSky else Color.White.copy(alpha = 0.08f))
+                        .clickable { onDraftChange(draft.copy(launchTarget = LaunchDisplayTarget.BOTTOM)) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "在副屏打开",
+                        color = if (isBottom) Color(0xFF0A1220) else Color.White.copy(alpha = 0.82f),
+                        fontSize = 13.sp,
+                        fontWeight = if (isBottom) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isMain) AccentSky else Color.White.copy(alpha = 0.08f))
+                        .clickable { onDraftChange(draft.copy(launchTarget = LaunchDisplayTarget.MAIN)) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "在主屏打开",
+                        color = if (isMain) Color(0xFF0A1220) else Color.White.copy(alpha = 0.82f),
+                        fontSize = 13.sp,
+                        fontWeight = if (isMain) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
             }
         }
     }

@@ -151,7 +151,12 @@ class BottomCompanionActivity : ComponentActivity() {
         setContent {
             BottomCompanionRoot(
                 onOpenDefaultLauncherPicker = { openDefaultLauncherChooser(this) },
-                onLaunchOnBottomScreen = { pkg -> launchPackageOnBottomDisplay(this, pkg) }
+                onLaunchCompanionApp = { pkg, target ->
+                    when (target) {
+                        LaunchDisplayTarget.MAIN -> launchPackageOnMainDisplay(this, pkg)
+                        LaunchDisplayTarget.BOTTOM -> launchPackageOnBottomDisplay(this, pkg)
+                    }
+                }
             )
         }
     }
